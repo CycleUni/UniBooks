@@ -124,6 +124,7 @@ export { BOOK_SOURCE_LABEL_KEYS, bookSourceLabelKey } from '../../core/book-sour
           <ui-drive-pin
             *ngFor="let d of drives; trackBy: trackDrive"
             [drive]="d"
+            [showTitle]="sharesOrganization(d)"
             [bookId]="book.id"
             [bookTitle]="book.title"
             [remaining]="d.remaining"
@@ -363,6 +364,11 @@ export class Book implements OnInit {
   bookId: string | null = null;
   book: any = null;
   /** Student organizations giving this book away (only our own catalogue's books have any). */
+  /** Whether another drive pinned here belongs to the same organization. */
+  sharesOrganization(d: BookDrive): boolean {
+    return this.drives.some((o) => o.id !== d.id && o.organization.id === d.organization.id);
+  }
+
   get drives(): BookDrive[] {
     return Array.isArray(this.book?.drives) ? this.book.drives : [];
   }

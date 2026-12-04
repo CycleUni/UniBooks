@@ -43,6 +43,7 @@ function gridColumns(grid: Element | null): number {
       <div class="section-head-row">
         <h2 class="section-heading" [id]="'home-drive-' + d.id">
           {{ 'home.driveTitle' | t: { org: d.organization.display_name } }}
+          <span class="drive-name" *ngIf="sharesOrganization(d) && d.title">{{ d.title }}</span>
         </h2>
         <ui-button variant="ghost" [link]="['/drive']" [linkParams]="{ id: d.id }">{{
           'home.driveViewAll' | t: { n: d.titles }
@@ -95,6 +96,12 @@ function gridColumns(grid: Element | null): number {
       .home-drive {
         margin-bottom: var(--space-7);
       }
+      .drive-name {
+        margin-left: var(--space-3);
+        color: var(--muted);
+        font-size: var(--text-base);
+        font-weight: 500;
+      }
       .drive-lead {
         margin: calc(-1 * var(--space-3)) 0 var(--space-5);
         color: var(--muted);
@@ -121,6 +128,9 @@ export class HomeDrives implements OnChanges, AfterViewInit, OnDestroy {
 
   trackDrive = (_: number, d: OpenDrive) => d.id;
   trackTitle = (_: number, t: DriveTitle) => t.book.id;
+  /** Two drives of one organization are told apart by their own titles. */
+  sharesOrganization = (d: OpenDrive) =>
+    this.drives.some((o) => o.id !== d.id && o.organization.id === d.organization.id);
   deadline = (d: OpenDrive) => claimDeadline(d.claim_closes_at, this.i18n.lang());
 
   ngOnChanges(): void {

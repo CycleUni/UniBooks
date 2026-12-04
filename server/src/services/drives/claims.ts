@@ -276,7 +276,7 @@ export async function drivesForBook(env: Env, bookId: string, regionCode: string
     .innerJoin(organizations, runsDrives)
     .innerJoin(driveCopies, and(eq(driveCopies.driveId, bookDrives.id), eq(driveCopies.bookId, bookId)))
     .where(and(eq(bookDrives.regionCode, regionCode), eq(bookDrives.status, 'claiming')))
-    .orderBy(asc(bookDrives.claimClosesAt));
+    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.name), asc(bookDrives.id));
   if (!rows.length) return [];
   const ids = rows.map((r) => r.drive.id);
   const [counts, mine, schools] = await Promise.all([
@@ -377,7 +377,7 @@ export async function openDrives(
         opts.schoolId != null ? eq(organizations.schoolId, opts.schoolId) : undefined,
       ),
     )
-    .orderBy(asc(bookDrives.claimClosesAt));
+    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.name), asc(bookDrives.id));
   if (!rows.length) return [];
   const ids = rows.map((r) => r.drive.id);
   const preview = Math.min(Math.max(0, Math.floor(opts.titles ?? 0)), MAX_PREVIEW_TITLES);

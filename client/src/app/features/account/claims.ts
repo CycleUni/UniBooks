@@ -40,9 +40,14 @@ const STATUS_KEYS: Record<ClaimStatus, string> = {
     <ui-error-state *ngIf="!loading && failed" [message]="'common.error' | t" (retry)="load()"></ui-error-state>
     <ui-empty *ngIf="!loading && !failed && !claims.length" [message]="'drive.myClaimsEmpty' | t"></ui-empty>
 
-    <div class="discover-grid" *ngIf="!loading && !failed && claims.length">
+    <section class="claim-group" *ngFor="let g of groups; trackBy: trackGroup">
+      <h3 class="claim-group-head">
+        <a regionLink="/drive" [queryParams]="{ id: g.drive.id }">{{ g.drive.organization.display_name }}</a>
+        <span class="claim-group-title" *ngIf="g.showTitle && g.drive.title">{{ g.drive.title }}</span>
+      </h3>
+      <div class="discover-grid">
       <ui-book-tile
-        *ngFor="let c of claims; trackBy: trackClaim"
+        *ngFor="let c of g.claims; trackBy: trackClaim"
         mode="plain"
         [title]="c.book.title"
         [author]="c.book.authors"
@@ -51,13 +56,13 @@ const STATUS_KEYS: Record<ClaimStatus, string> = {
         [linkParams]="{ id: c.book.id }"
       >
         <div tile-actions class="tile-actions-inner">
-          <a class="claim-drive" regionLink="/drive" [queryParams]="{ id: c.drive.id }">{{ c.drive.organization.display_name }}</a>
           <span class="claim-status" [class.live]="isLive(c)">{{ statusKey(c) | t }}</span>
           <span class="claim-status" *ngIf="isLive(c)">{{ 'drive.closesAt' | t: { time: deadline(c) } }}</span>
           <ui-button *ngIf="isLive(c)" variant="ghost" (onClick)="editing = c">{{ 'drive.editClaim' | t }}</ui-button>
         </div>
       </ui-book-tile>
-    </div>
+      </div>
+    </section>
 
     <ui-drive-claim-dialog
       *ngIf="editing"
@@ -72,8 +77,11 @@ const STATUS_KEYS: Record<ClaimStatus, string> = {
   styles: [`
     /* subscriptions.ts's tile actions and status line. */
     .tile-actions-inner { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
-    .claim-drive { font-size: var(--text-sm); color: var(--ink-soft); text-decoration: none; }
-    .claim-drive:hover { color: var(--accent); }
+    .claim-group { margin-bottom: var(--space-7); }
+    .claim-group-head { margin: 0 0 var(--space-4); font-size: var(--text-md); font-weight: 700; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+    .claim-group-head a { color: var(--ink); text-decoration: none; }
+    .claim-group-head a:hover { color: var(--accent); }
+    .claim-group-title { color: var(--muted); font-size: var(--text-base); font-weight: 500; }
     .claim-status { font-size: var(--text-sm); color: var(--muted); }
     .claim-status.live { color: var(--success); font-weight: 500; }
   `],
@@ -88,6 +96,30 @@ export class ClaimsComponent implements OnInit {
   failed = false;
   editing: MyClaim | null = null;
 
+  /**
+   * The registrations by drive: one heading per drive, drives in a fixed order
+   * (organization name, then title), so several departments of a school each
+   * read as their own group. A drive's own title shows when its organization
+   * has more than one drive here.
+   */
+  get groups(): { drive: MyClaim['drive']; claims: MyClaim[]; showTitle: boolean }[] {
+    const byDrive = new Map<string, { drive: MyClaim['drive']; claims: MyClaim[]; showTitle: boolean }>();
+    for (const c of this.claims) {
+      const g = byDrive.get(c.drive.id) ?? { drive: c.drive, claims: [], showTitle: false };
+      g.claims.push(c);
+      byDrive.set(c.drive.id, g);
+    }
+    const list = [...byDrive.values()];
+    for (const g of list) g.showTitle = list.some((o) => o !== g && o.drive.organization.id === g.drive.organization.id);
+    const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    return list.sort(
+      (a, b) =>
+        text(a.drive.organization.display_name, b.drive.organization.display_name) ||
+        text(a.drive.title, b.drive.title) ||
+        text(a.drive.id, b.drive.id),
+    );
+  }
+  trackGroup = (_: number, g: { drive: { id: string } }) => g.drive.id;
   trackClaim = (_: number, c: MyClaim) => c.id;
   /** Still taking registrations, so it can be changed or cancelled. */
   isLive = (c: MyClaim) => c.status === 'registered' && c.drive.open;

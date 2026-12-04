@@ -45,6 +45,7 @@ export function claimDeadline(iso: string | null, lang: string): string {
           <a class="banner-org" regionLink="/drive" [queryParams]="{ id: drive.id }">{{
             drive.organization.display_name
           }}</a>
+          <span class="banner-drive" *ngIf="showTitle && drive.title">{{ drive.title }}</span>
         </span>
         <span class="banner-meta">
           {{ 'drive.counts' | t: { remaining: remaining, claimants: claimants } }}
@@ -124,6 +125,10 @@ export function claimDeadline(iso: string | null, lang: string): string {
       .banner-org:hover {
         color: var(--accent);
       }
+      .banner-drive {
+        color: var(--muted);
+        font-size: var(--text-base);
+      }
       .banner-meta {
         color: var(--muted);
         font-weight: 500;
@@ -171,6 +176,8 @@ export class UiDrivePin {
   @Input() claim: DriveClaim | null = null;
   /** Under a book tile rather than a banner on a book page. */
   @Input() compact = false;
+  /** Say the drive's own title too: its organization runs more than one drive for this book. */
+  @Input() showTitle = false;
   /** The viewer's registration changed: the new one, or null once cancelled. */
   @Output() claimChange = new EventEmitter<DriveClaim | null>();
 

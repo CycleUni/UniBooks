@@ -335,4 +335,30 @@ describe('registering for a book drive', () => {
     expect(copies.status).toBe(200);
     expect((await json(copies)).results).toHaveLength(124);
   });
+  it('lists several organizations of one school in a fixed order, each with only its own books', async () => {
+    const closes = inDays(5);
+    const made: Json[] = [];
+    // Created in reverse name order, all closing together: the order must not follow creation or chance.
+    for (const dept of ['資管系學會', '企管系學會', '護理系學會']) {
+      const s = await setup();
+      await env.DB.prepare(`UPDATE organizations SET name = ? WHERE id = ?`).bind(`${dept}-${s.tag}`, s.org.id).run();
+      expect((await open(s.drive, s.lead.token, closes)).status).toBe(200);
+      made.push({ ...s, dept: `${dept}-${s.tag}` });
+    }
+    const mine = new Set(made.map((m) => m.drive.id));
+    const list = async () =>
+      (await json(await call('/api/v1/drives/open?school=NTU&titles=12', { headers: { 'X-Region': 'TW' } }))).results.filter((d: Json) =>
+        mine.has(d.id),
+      );
+    const first = await list();
+    expect(first).toHaveLength(3);
+    const names = first.map((d: Json) => d.organization.display_name as string);
+    expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    expect((await list()).map((d: Json) => d.id)).toEqual(first.map((d: Json) => d.id));
+    // Each drive previews its own titles only.
+    for (const d of first) {
+      const m = made.find((x) => x.drive.id === d.id)!;
+      expect(d.preview.map((t: Json) => t.book.id).sort()).toEqual(Object.values(m.books).sort());
+    }
+  });
 });
