@@ -1,0 +1,1 @@
+ALTER TABLE `organizations` ADD `translations` text DEFAULT '{}' NOT NULL;

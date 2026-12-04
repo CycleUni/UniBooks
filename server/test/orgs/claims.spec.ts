@@ -355,10 +355,43 @@ describe('registering for a book drive', () => {
     const names = first.map((d: Json) => d.organization.display_name as string);
     expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
     expect((await list()).map((d: Json) => d.id)).toEqual(first.map((d: Json) => d.id));
+    // The school (the main database's, in the page language) and the organization's own name come apart.
+    for (const d of first) {
+      const m = made.find((x) => x.drive.id === d.id)!;
+      expect(d.organization.name).toBe(m.dept);
+      expect(d.organization.school.id).toBe(1);
+      expect(d.organization.display_name).toBe(`${d.organization.school.name} ${m.dept}`);
+    }
     // Each drive previews its own titles only.
     for (const d of first) {
       const m = made.find((x) => x.drive.id === d.id)!;
       expect(d.preview.map((t: Json) => t.book.id).sort()).toEqual(Object.values(m.books).sort());
     }
+  });
+  it("names an organization in each language it was given one, and the school's own name per language", async () => {
+    const s = await setup();
+    expect((await open(s.drive, s.lead.token)).status).toBe(200);
+    const patch = (body: Json) => call(`/api/v1/admin/organizations/${s.org.id}`, { token: s.root.token, method: 'PATCH', body });
+    expect((await patch({ translations: { en: { name: 'Student Union' }, 'zh-TW': { name: '' } } })).status).toBe(200);
+    const head = async (lang: string) =>
+      (await json(await call(`/api/v1/drives/${s.drive.id}/public?lang=${lang}`, { headers: { 'X-Region': 'TW' } }))).organization;
+    const en = await head('en');
+    expect(en.name).toBe('Student Union');
+    expect(en.display_name).toBe(`${en.school.name} Student Union`);
+    // No translation for zh-TW (and an empty one dropped): the name it was created with.
+    expect((await head('zh-TW')).name).toBe(s.org.name);
+    // A language the region does not support is not kept either.
+    expect((await head('zh-HK')).name).toBe(s.org.name);
+    // The school's name is the main database's, per language, whatever the organization has.
+    expect((await head('en')).school.name).not.toBe((await head('zh-TW')).school.name);
+    // The admin view keeps the canonical name and every translation.
+    const view = await json(await patch({}));
+    expect(view.name).toBe(s.org.name);
+    expect(view.translations).toEqual({ en: { name: 'Student Union' } });
+    expect((await patch({ translations: { en: { name: 'x'.repeat(51) } } })).status).toBe(400);
+    expect((await patch({ translations: 'en' })).status).toBe(400);
+    // Only the region's languages: TW supports zh-TW and en.
+    expect(view.translation_languages).toEqual(['zh-TW', 'en']);
+    expect((await patch({ translations: { fr: { name: 'Union' } } })).status).toBe(400);
   });
 });

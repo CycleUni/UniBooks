@@ -44,7 +44,7 @@ import { displayName } from '../services/accounts/users';
 import { coverUrlFor } from '../services/catalog/covers';
 import { findOrCreateBook } from '../services/catalog/books';
 import { regionCategories } from '../services/listings/places';
-import { organizationDisplayName, requireOrgAdmin, schoolsOf } from '../services/orgs/organizations';
+import { organizationRef, requireOrgAdmin, schoolsOf } from '../services/orgs/organizations';
 import { departmentField, gradeField, today } from '../services/orgs/roster';
 import { assertCollecting, requireDrive, runsDrives, type DriveRole } from '../services/drives/access';
 import { MAX_CLAIM_WINDOW_DAYS } from '../services/drives/claims';
@@ -109,7 +109,7 @@ async function driveView(c: Context<AppEnv>, rows: { drive: BookDrive; org: Orga
     const n = copies.get(d.id);
     return {
       id: d.id,
-      organization: { id: org.id, display_name: organizationDisplayName(schools.get(org.schoolId), org.name, lang) },
+      organization: organizationRef(org, schools.get(org.schoolId), lang),
       region: d.regionCode,
       title: d.title,
       description: d.description,

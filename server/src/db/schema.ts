@@ -1026,6 +1026,8 @@ export const organizations = sqliteTable(
     // What staff open to the organization in the event system: its own draws, book drives.
     drawsEnabled: integer('draws_enabled').notNull().default(0),
     drivesEnabled: integer('drives_enabled').notNull().default(1),
+    /** The name in other languages, as schools have: {"en": {"name": "Department of ... Society"}}; `name` is the fallback. */
+    translations: text('translations').notNull().default('{}'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },

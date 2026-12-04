@@ -9,9 +9,27 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { AppEnv, Env } from '../../env';
 import { createDb, organizationAdmins, organizations, schools, type Organization } from '../../db';
 import { apiError } from '../../lib/http';
-import { localizedName } from '../accounts/regionData';
+import { localizedName, pickTranslation, regionDetails } from '../accounts/regionData';
 
 type SchoolRow = typeof schools.$inferSelect;
+
+/** The organization's own name in `lang`: its translation when it has one, else the name it was created with. */
+export function organizationName(org: Pick<Organization, 'name' | 'translations'>, lang: string): string {
+  return pickTranslation(org.translations, lang).name?.trim() || org.name;
+}
+
+/**
+ * The languages an organization's name may be given in: the ones its region
+ * supports (its default language first), as the main site's translation
+ * fields follow the region. Unlike a school's canonical English name, an
+ * organization's own name is in no fixed language, so English is offered too
+ * when the region supports it.
+ */
+export async function nameLanguages(env: Env, regionCode: string): Promise<string[]> {
+  const region = await regionDetails(env, regionCode);
+  if (!region) return [];
+  return [...new Set([region.defaultLanguage, ...region.languages].filter(Boolean))];
+}
 
 /** How an organization is shown everywhere: "致理科技大學 學生會". */
 export function organizationDisplayName(school: SchoolRow | undefined, name: string, lang: string): string {
@@ -19,12 +37,38 @@ export function organizationDisplayName(school: SchoolRow | undefined, name: str
   return schoolName ? `${schoolName} ${name}` : name;
 }
 
+/**
+ * An organization as the public drive payloads name it: the school (the main
+ * database's, in the page language) and the organization's own name apart, so
+ * several organizations of one school can be told apart and grouped, and
+ * `display_name` for where one line is wanted.
+ */
+export function organizationRef(org: Organization, school: SchoolRow | undefined, lang: string) {
+  return {
+    id: org.id,
+    name: organizationName(org, lang),
+    school: school ? { id: school.id, name: localizedName(school as unknown as Record<string, unknown>, lang) } : null,
+    display_name: organizationDisplayName(school, organizationName(org, lang), lang),
+  };
+}
+
+function parseTranslations(raw: string): Record<string, { name: string }> {
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
 export function organizationJson(org: Organization, school: SchoolRow | undefined, lang: string) {
   return {
     id: org.id,
     region: org.regionCode,
+    /** The name it was created with; `translations` holds the other languages, `display_name` is school and name in `lang`. */
     name: org.name,
-    display_name: organizationDisplayName(school, org.name, lang),
+    translations: parseTranslations(org.translations),
+    display_name: organizationDisplayName(school, organizationName(org, lang), lang),
     school: school ? { id: school.id, code: school.code, name: localizedName(school as unknown as Record<string, unknown>, lang) } : null,
     is_active: !!org.isActive,
     features: { draws: !!org.drawsEnabled, drives: !!org.drivesEnabled },

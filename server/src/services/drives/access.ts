@@ -12,7 +12,7 @@ import { and, eq, ne } from 'drizzle-orm';
 import type { AppEnv, Env } from '../../env';
 import { bookDrives, bookDriveStaff, createDb, organizationAdmins, organizations, type BookDrive, type Organization } from '../../db';
 import { apiError } from '../../lib/http';
-import { organizationDisplayName, schoolsOf } from '../orgs/organizations';
+import { organizationRef, schoolsOf } from '../orgs/organizations';
 
 export type DriveRole = 'admin' | 'staff';
 
@@ -77,6 +77,6 @@ export async function drivesStaffedBy(env: Env, userId: string, lang: string) {
       title: r.drive.title,
       status: r.drive.status,
       region: r.drive.regionCode,
-      organization: { id: r.org.id, display_name: organizationDisplayName(schools.get(r.org.schoolId), r.org.name, lang) },
+      organization: organizationRef(r.org, schools.get(r.org.schoolId), lang),
     }));
 }

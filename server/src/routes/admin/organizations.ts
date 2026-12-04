@@ -3,7 +3,8 @@
  * (student unions) and name the accounts that run them. Region-scoped like
  * every admin view: staff see and change only their regions' organizations.
  *   ''                      GET (?region=, ?q=, ?page=), POST {school, name, features?}
- *   <id>                    PATCH {name?, is_active?, features?}
+ *   <id>                    PATCH {name?, translations?, is_active?, features?}
+ * `translations` is the name in other languages, {"en": {"name": "…"}}, as schools have; `name` is the fallback.
  * `features` is what the organization may use in the event system:
  * {draws?: boolean, drives?: boolean}; a new one gets book drives only.
  *   <id>/admins             POST {email}
@@ -19,7 +20,7 @@ import { changedFields, writeAudit } from '../../services/admin/audit';
 import { assertInScope, likeContains, notFound, regionParam, scopeOf, scopeWhere, uuidId } from '../../services/admin/scope';
 import { resolveLanguage } from '../../services/accounts/i18n';
 import { displayName } from '../../services/accounts/users';
-import { organizationJson, schoolsOf } from '../../services/orgs/organizations';
+import { nameLanguages, organizationJson, schoolsOf } from '../../services/orgs/organizations';
 
 export const organizationRoutes = new Hono<AppEnv>();
 
@@ -58,8 +59,12 @@ async function adminView(c: Context<AppEnv>, orgs: Organization[]) {
       .groupBy(organizationMembers.organizationId),
   ]);
   const countMap = new Map(counts.map((r) => [r.orgId, r.n]));
+  const regions = [...new Set(orgs.map((o) => o.regionCode))];
+  const languages = new Map(await Promise.all(regions.map(async (r) => [r, await nameLanguages(c.env, r)] as const)));
   return orgs.map((o) => ({
     ...organizationJson(o, schoolMap.get(o.schoolId), lang),
+    /** The languages its name may be given in: its region's. */
+    translation_languages: languages.get(o.regionCode) ?? [],
     admins: admins.filter((a) => a.orgId === o.id).map((a) => ({ id: a.id, email: a.email, display_name: displayName(a.first, a.last) })),
     member_count: countMap.get(o.id) ?? 0,
   }));
@@ -82,6 +87,29 @@ function featuresField(body: Record<string, unknown>): Partial<Pick<Organization
     set[column] = v ? 1 : 0;
   }
   return set;
+}
+
+const MAX_LANG = 16;
+
+/**
+ * The name in other languages: {"en": {"name": "..."}, ...}. A language with
+ * an empty name is dropped, so clearing the box removes the translation.
+ * Only the languages the organization's region supports (`allowed`).
+ */
+function translationsField(v: unknown, allowed: string[]): string {
+  const bad = (): never => fieldErrors({ translations: ['common.errValidation'] });
+  if (!v || typeof v !== 'object' || Array.isArray(v)) bad();
+  const out: Record<string, { name: string }> = {};
+  for (const [lang, entry] of Object.entries(v as Record<string, unknown>)) {
+    if (!lang || lang.length > MAX_LANG || !allowed.includes(lang) || !entry || typeof entry !== 'object' || Array.isArray(entry)) bad();
+    const raw = (entry as Record<string, unknown>).name;
+    if (raw === undefined || raw === null || raw === '') continue;
+    if (typeof raw !== 'string') bad();
+    const name = (raw as string).trim().replace(/\s+/g, ' ');
+    if (name.length > MAX_NAME) bad();
+    if (name) out[lang] = { name };
+  }
+  return JSON.stringify(out);
 }
 
 function cleanName(v: unknown): string {
@@ -148,6 +176,7 @@ organizationRoutes.post('/organizations', async (c) => {
     drawsEnabled: 0,
     drivesEnabled: 1,
     ...featuresField(body),
+    translations: 'translations' in body ? translationsField(body.translations, await nameLanguages(c.env, school.regionCode)) : '{}',
     createdAt: now,
     updatedAt: now,
   };
@@ -182,6 +211,7 @@ organizationRoutes.patch('/organizations/:id', async (c) => {
     if (typeof body.is_active !== 'boolean') fieldErrors({ is_active: ['common.errValidation'] });
     set.isActive = body.is_active ? 1 : 0;
   }
+  if ('translations' in body) set.translations = translationsField(body.translations, await nameLanguages(c.env, org.regionCode));
   Object.assign(set, featuresField(body));
   if (Object.keys(set).length) {
     set.updatedAt = new Date().toISOString();

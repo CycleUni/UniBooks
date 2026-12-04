@@ -42,8 +42,9 @@ export function claimDeadline(iso: string | null, lang: string): string {
       <div class="banner-text">
         <span class="banner-head">
           <span class="cond-chip">{{ 'drive.giveaway' | t }}</span>
+          <span class="banner-school" *ngIf="drive.organization.school">{{ drive.organization.school.name }}</span>
           <a class="banner-org" regionLink="/drive" [queryParams]="{ id: drive.id }">{{
-            drive.organization.display_name
+            drive.organization.school ? drive.organization.name : drive.organization.display_name
           }}</a>
           <span class="banner-drive" *ngIf="showTitle && drive.title">{{ drive.title }}</span>
         </span>
@@ -124,6 +125,10 @@ export function claimDeadline(iso: string | null, lang: string): string {
       }
       .banner-org:hover {
         color: var(--accent);
+      }
+      .banner-school {
+        color: var(--muted);
+        font-size: var(--text-base);
       }
       .banner-drive {
         color: var(--muted);

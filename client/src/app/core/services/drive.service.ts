@@ -25,6 +25,18 @@ export interface DriveClaim {
 }
 
 /** What every public view of a drive carries. */
+/**
+ * The organization giving: its own name and its school (the main database's,
+ * in the page language) apart, so organizations of one school can be told
+ * apart; `display_name` is both on one line.
+ */
+export interface DriveOrganization {
+  id: string;
+  name: string;
+  school: { id: number; name: string } | null;
+  display_name: string;
+}
+
 export interface DriveHead {
   id: string;
   region: string;
@@ -32,7 +44,7 @@ export interface DriveHead {
   description: string;
   /** 'claiming' while public; an account's registrations also show drives that moved on ('closed'). */
   status: string;
-  organization: { id: string; display_name: string };
+  organization: DriveOrganization;
   claim_opens_at: string | null;
   claim_closes_at: string | null;
   max_claims_per_user: number;

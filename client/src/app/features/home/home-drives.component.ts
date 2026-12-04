@@ -42,7 +42,7 @@ function gridColumns(grid: Element | null): number {
     >
       <div class="section-head-row">
         <h2 class="section-heading" [id]="'home-drive-' + d.id">
-          {{ 'home.driveTitle' | t: { org: d.organization.display_name } }}
+          {{ 'home.driveTitle' | t: { org: d.organization.school ? d.organization.name : d.organization.display_name } }}
           <span class="drive-name" *ngIf="sharesOrganization(d) && d.title">{{ d.title }}</span>
         </h2>
         <ui-button variant="ghost" [link]="['/drive']" [linkParams]="{ id: d.id }">{{

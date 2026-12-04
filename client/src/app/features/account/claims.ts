@@ -42,7 +42,10 @@ const STATUS_KEYS: Record<ClaimStatus, string> = {
 
     <section class="claim-group" *ngFor="let g of groups; trackBy: trackGroup">
       <h3 class="claim-group-head">
-        <a regionLink="/drive" [queryParams]="{ id: g.drive.id }">{{ g.drive.organization.display_name }}</a>
+        <span class="claim-group-school" *ngIf="g.drive.organization.school">{{ g.drive.organization.school.name }}</span>
+        <a regionLink="/drive" [queryParams]="{ id: g.drive.id }">{{
+          g.drive.organization.school ? g.drive.organization.name : g.drive.organization.display_name
+        }}</a>
         <span class="claim-group-title" *ngIf="g.showTitle && g.drive.title">{{ g.drive.title }}</span>
       </h3>
       <div class="discover-grid">
@@ -81,6 +84,7 @@ const STATUS_KEYS: Record<ClaimStatus, string> = {
     .claim-group-head { margin: 0 0 var(--space-4); font-size: var(--text-md); font-weight: 700; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
     .claim-group-head a { color: var(--ink); text-decoration: none; }
     .claim-group-head a:hover { color: var(--accent); }
+    .claim-group-school { color: var(--muted); font-size: var(--text-base); font-weight: 500; }
     .claim-group-title { color: var(--muted); font-size: var(--text-base); font-weight: 500; }
     .claim-status { font-size: var(--text-sm); color: var(--muted); }
     .claim-status.live { color: var(--success); font-weight: 500; }
@@ -114,7 +118,8 @@ export class ClaimsComponent implements OnInit {
     const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
     return list.sort(
       (a, b) =>
-        text(a.drive.organization.display_name, b.drive.organization.display_name) ||
+        text(a.drive.organization.school?.name ?? '', b.drive.organization.school?.name ?? '') ||
+        text(a.drive.organization.name, b.drive.organization.name) ||
         text(a.drive.title, b.drive.title) ||
         text(a.drive.id, b.drive.id),
     );

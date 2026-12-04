@@ -21,7 +21,7 @@ import { writeAudit } from '../services/admin/audit';
 import { likeContains } from '../services/admin/scope';
 import { resolveLanguage } from '../services/accounts/i18n';
 import { regionCategories } from '../services/listings/places';
-import { organizationDisplayName, organizationJson, requireOrgAdmin, schoolsOf } from '../services/orgs/organizations';
+import { organizationDisplayName, organizationJson, organizationName, requireOrgAdmin, schoolsOf } from '../services/orgs/organizations';
 import {
   IMPORT_MODES,
   MAX_IMPORT_BYTES,
@@ -50,7 +50,9 @@ orgRoutes.get('/names', async (c) => {
     .where(and(inArray(organizations.id, ids), eq(organizations.isActive, 1)));
   const [schoolMap, lang] = await Promise.all([schoolsOf(c.env, rows), resolveLanguage(c)]);
   c.header('Cache-Control', 'public, max-age=300');
-  return c.json(Object.fromEntries(rows.map((o) => [o.id, organizationDisplayName(schoolMap.get(o.schoolId), o.name, lang)])));
+  return c.json(
+    Object.fromEntries(rows.map((o) => [o.id, organizationDisplayName(schoolMap.get(o.schoolId), organizationName(o, lang), lang)])),
+  );
 });
 
 orgRoutes.use('*', authMiddleware());

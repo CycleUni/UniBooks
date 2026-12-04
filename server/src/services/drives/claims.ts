@@ -28,7 +28,7 @@ import {
 import { inList } from '../../lib/sql';
 import { apiError } from '../../lib/http';
 import { coverUrlFor } from '../catalog/covers';
-import { organizationDisplayName, schoolsOf } from '../orgs/organizations';
+import { organizationRef, schoolsOf } from '../orgs/organizations';
 import { today } from '../orgs/roster';
 import { runsDrives } from './access';
 
@@ -248,14 +248,14 @@ async function viewerClaims(env: Env, userId: string | undefined, driveIds: stri
   return new Map(rows.map((r) => [`${r.driveId}|${r.bookId}`, r]));
 }
 
-function driveHead(drive: BookDrive, displayName: string, now: string) {
+function driveHead(drive: BookDrive, organization: ReturnType<typeof organizationRef>, now: string) {
   return {
     id: drive.id,
     region: drive.regionCode,
     title: drive.title,
     description: drive.description,
     status: drive.status,
-    organization: { id: drive.organizationId, display_name: displayName },
+    organization,
     claim_opens_at: drive.claimOpensAt,
     claim_closes_at: drive.claimClosesAt,
     max_claims_per_user: drive.maxClaimsPerUser,
@@ -276,7 +276,7 @@ export async function drivesForBook(env: Env, bookId: string, regionCode: string
     .innerJoin(organizations, runsDrives)
     .innerJoin(driveCopies, and(eq(driveCopies.driveId, bookDrives.id), eq(driveCopies.bookId, bookId)))
     .where(and(eq(bookDrives.regionCode, regionCode), eq(bookDrives.status, 'claiming')))
-    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.name), asc(bookDrives.id));
+    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.schoolId), asc(organizations.name), asc(bookDrives.id));
   if (!rows.length) return [];
   const ids = rows.map((r) => r.drive.id);
   const [counts, mine, schools] = await Promise.all([
@@ -292,7 +292,7 @@ export async function drivesForBook(env: Env, bookId: string, regionCode: string
       const k = counts.key(drive.id, bookId);
       const claim = mine.get(k);
       return {
-        ...driveHead(drive, organizationDisplayName(schools.get(org.schoolId), org.name, lang), now),
+        ...driveHead(drive, organizationRef(org, schools.get(org.schoolId), lang), now),
         remaining: counts.onShelf.get(k) ?? 0,
         claimants: counts.claimants.get(k) ?? 0,
         my_claim: claim && claim.status !== 'cancelled' ? claimJson(claim) : null,
@@ -344,7 +344,7 @@ export async function drivePage(
   const titles = (await driveTitles(env, origin, drive.id, counts, mine)).sort((a, b) => a.book.title.localeCompare(b.book.title));
   const myCount = [...mine.values()].filter((c) => c.status === 'registered').length;
   return {
-    ...driveHead(drive, organizationDisplayName(schools.get(org.schoolId), org.name, lang), now),
+    ...driveHead(drive, organizationRef(org, schools.get(org.schoolId), lang), now),
     my_claims: myCount,
     titles,
   };
@@ -377,7 +377,7 @@ export async function openDrives(
         opts.schoolId != null ? eq(organizations.schoolId, opts.schoolId) : undefined,
       ),
     )
-    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.name), asc(bookDrives.id));
+    .orderBy(asc(bookDrives.claimClosesAt), asc(organizations.schoolId), asc(organizations.name), asc(bookDrives.id));
   if (!rows.length) return [];
   const ids = rows.map((r) => r.drive.id);
   const preview = Math.min(Math.max(0, Math.floor(opts.titles ?? 0)), MAX_PREVIEW_TITLES);
@@ -399,7 +399,7 @@ export async function openDrives(
           titles += 1;
         }
       }
-      const head = driveHead(drive, organizationDisplayName(schools.get(org.schoolId), org.name, lang), now);
+      const head = driveHead(drive, organizationRef(org, schools.get(org.schoolId), lang), now);
       if (!preview || !head.open) return { ...head, titles, copies };
       const list = (await driveTitles(env, opts.origin ?? '', drive.id, counts, mine))
         .filter((t) => t.remaining > 0)
@@ -427,6 +427,6 @@ export async function claimsOf(env: Env, origin: string, userId: string, lang: s
   return rows.map(({ claim, drive, org, book }) => ({
     ...claimJson(claim),
     book: { id: book.id, title: book.title, authors: book.authors, cover_url: coverUrlFor(env, origin, book) },
-    drive: driveHead(drive, organizationDisplayName(schools.get(org.schoolId), org.name, lang), now),
+    drive: driveHead(drive, organizationRef(org, schools.get(org.schoolId), lang), now),
   }));
 }
