@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { defineHandler } from '../../lib/handler';
 import { inList } from '../../lib/sql';
 import type { Context } from 'hono';
 import { and, asc, count, eq, ne } from 'drizzle-orm';
@@ -48,49 +49,56 @@ const currencyCreate = z.object({
   is_active: z.boolean({ message: INVALID }).optional(),
 });
 
-regionRoutes.get('/currencies', async (c) => {
-  const db = createDb(c.env.DB);
-  const page = pagination(c.req.url);
-  const [{ n }] = await db.select({ n: count() }).from(currencies);
-  const rows = await db.select().from(currencies).orderBy(asc(currencies.code)).limit(page.limit).offset(page.offset);
-  return c.json(page.wrap(rows.map(currencyJson), n));
-});
+regionRoutes.get(
+  '/currencies',
+  defineHandler(async (c) => {
+    const db = createDb(c.env.DB);
+    const page = pagination(c.req.url);
+    const [{ n }] = await db.select({ n: count() }).from(currencies);
+    const rows = await db.select().from(currencies).orderBy(asc(currencies.code)).limit(page.limit).offset(page.offset);
+    return page.wrap(rows.map(currencyJson), n);
+  }),
+);
 
-regionRoutes.post('/currencies', invalidates('ref'), async (c) => {
-  const body = validate(currencyCreate, await readJson(c.req), INVALID);
-  const db = createDb(c.env.DB);
-  const [exists] = await db.select({ code: currencies.code }).from(currencies).where(eq(currencies.code, body.code)).limit(1);
-  if (exists) fieldErrors({ code: [INVALID] });
-  const [row] = await db
-    .insert(currencies)
-    .values({
-      code: body.code,
-      symbol: body.symbol,
-      decimalPlaces: body.decimal_places ?? 2,
-      symbolPosition: body.symbol_position ?? 'prefix',
-      isActive: body.is_active === false ? 0 : 1,
-    })
-    .returning();
-  await writeAudit(
-    db,
-    {
-      actorId: c.get('user')!.id,
-      kind: 'admin.currency_created',
-      meta: {
-        code: row.code,
-        symbol: row.symbol,
-        decimal_places: row.decimalPlaces,
-        symbol_position: row.symbolPosition,
-        is_active: !!row.isActive,
+regionRoutes.post(
+  '/currencies',
+  defineHandler(invalidates('ref'), async (c) => {
+    const body = validate(currencyCreate, await readJson(c.req), INVALID);
+    const db = createDb(c.env.DB);
+    const [exists] = await db.select({ code: currencies.code }).from(currencies).where(eq(currencies.code, body.code)).limit(1);
+    if (exists) fieldErrors({ code: [INVALID] });
+    const [row] = await db
+      .insert(currencies)
+      .values({
+        code: body.code,
+        symbol: body.symbol,
+        decimalPlaces: body.decimal_places ?? 2,
+        symbolPosition: body.symbol_position ?? 'prefix',
+        isActive: body.is_active === false ? 0 : 1,
+      })
+      .returning();
+    await writeAudit(
+      db,
+      {
+        actorId: c.get('user')!.id,
+        kind: 'admin.currency_created',
+        meta: {
+          code: row.code,
+          symbol: row.symbol,
+          decimal_places: row.decimalPlaces,
+          symbol_position: row.symbolPosition,
+          is_active: !!row.isActive,
+        },
+        targetType: 'currency',
+        targetId: row.code,
       },
-      targetType: 'currency',
-      targetId: row.code,
-    },
-    c,
-  );
-  invalidateRegionCache();
-  return c.json(currencyJson(row), 201);
-});
+      c,
+    );
+    invalidateRegionCache();
+    c.status(201);
+    return currencyJson(row);
+  }),
+);
 
 async function getCurrency(c: Context<AppEnv>): Promise<Currency> {
   const [row] = await createDb(c.env.DB)
@@ -102,11 +110,14 @@ async function getCurrency(c: Context<AppEnv>): Promise<Currency> {
   return row;
 }
 
-regionRoutes.get('/currencies/:code', async (c) => c.json(currencyJson(await getCurrency(c))));
+regionRoutes.get(
+  '/currencies/:code',
+  defineHandler(async (c) => currencyJson(await getCurrency(c))),
+);
 
 const currencyUpdate = currencyCreate.partial();
 
-async function updateCurrency(c: Context<AppEnv>) {
+const updateCurrency = defineHandler(invalidates('ref'), async (c: Context<AppEnv>) => {
   const instance = await getCurrency(c);
   const body = validate(currencyUpdate, await readJson(c.req), INVALID);
   // Rejected, not dropped: amounts are stored in minor units, so a changed
@@ -138,10 +149,10 @@ async function updateCurrency(c: Context<AppEnv>) {
     );
     invalidateRegionCache();
   }
-  return c.json(currencyJson(row));
-}
+  return currencyJson(row);
+});
 
-regionRoutes.patch('/currencies/:code', invalidates('ref'), updateCurrency);
+regionRoutes.patch('/currencies/:code', updateCurrency);
 
 // ---------------------------------------------------------------------------
 // Regions
@@ -164,6 +175,16 @@ export function regionJson(r: Region, lang: string | null) {
   };
 }
 
+/** An IANA zone name the runtime knows ("Asia/Tokyo"); a region's times are read and shown in it. */
+function isTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const strList = z.array(z.string({ message: INVALID }), { message: INVALID });
 const translationsSchema = z.record(z.string(), z.unknown(), { message: INVALID });
 
@@ -173,7 +194,7 @@ const regionFields = {
   currency: z.string({ message: INVALID }),
   default_language: z.string({ message: INVALID }),
   languages: strList,
-  timezone: z.string().min(1, INVALID).max(64, INVALID),
+  timezone: z.string().min(1, INVALID).max(64, INVALID).refine(isTimeZone, INVALID),
   search_engines: strList,
   edu_email_suffix: strList,
   is_active: z.boolean({ message: INVALID }),
@@ -183,7 +204,6 @@ const regionFields = {
 const regionCreate = z.object({
   code: z.string().min(1, INVALID).max(LIMITS.regionCode, INVALID),
   ...regionFields,
-  timezone: regionFields.timezone.optional(),
   search_engines: regionFields.search_engines.optional(),
   edu_email_suffix: regionFields.edu_email_suffix.optional(),
   is_active: regionFields.is_active.optional(),
@@ -213,71 +233,76 @@ async function checkRefs(c: Context<AppEnv>, body: { currency?: string; default_
   if (Object.keys(errors).length) fieldErrors(errors);
 }
 
-regionRoutes.get('/regions', async (c) => {
-  const db = createDb(c.env.DB);
-  const lang = await resolveLanguage(c);
-  const page = pagination(c.req.url);
-  const [{ n }] = await db.select({ n: count() }).from(regions);
-  const rows = await db.select().from(regions).orderBy(asc(regions.sortOrder), asc(regions.code)).limit(page.limit).offset(page.offset);
-  return c.json(
-    page.wrap(
+regionRoutes.get(
+  '/regions',
+  defineHandler(async (c) => {
+    const db = createDb(c.env.DB);
+    const lang = await resolveLanguage(c);
+    const page = pagination(c.req.url);
+    const [{ n }] = await db.select({ n: count() }).from(regions);
+    const rows = await db.select().from(regions).orderBy(asc(regions.sortOrder), asc(regions.code)).limit(page.limit).offset(page.offset);
+    return page.wrap(
       rows.map((r) => regionJson(r, lang)),
       n,
-    ),
-  );
-});
+    );
+  }),
+);
 
-regionRoutes.post('/regions', invalidates('ref'), async (c) => {
-  const body = validate(regionCreate, await readJson(c.req), INVALID);
-  await checkRefs(c, body);
-  if (!body.translations || !Object.keys(body.translations).length) {
-    fieldErrors({ translations: ['admin.errTranslationsRequired'] });
-  }
-  if (!body.languages || !body.languages.length) fieldErrors({ languages: ['admin.errLanguagesRequired'] });
-  if (!body.languages.includes(body.default_language)) {
-    fieldErrors({ default_language: ['admin.errDefaultLanguageNotSupported'] });
-  }
-  const db = createDb(c.env.DB);
-  if (await regionExists(db, body.code)) fieldErrors({ code: [INVALID] });
-  const [row] = await db
-    .insert(regions)
-    .values({
-      code: body.code,
-      name: body.name,
-      translations: JSON.stringify(body.translations),
-      defaultCurrency: body.currency,
-      defaultLanguage: body.default_language,
-      languages: JSON.stringify(body.languages),
-      timezone: body.timezone ?? 'Asia/Taipei',
-      searchEngines: JSON.stringify(body.search_engines ?? []),
-      eduEmailSuffix: JSON.stringify(body.edu_email_suffix ?? []),
-      isActive: body.is_active === false ? 0 : 1,
-      sortOrder: body.sort_order ?? 0,
-      createdAt: new Date().toISOString(),
-    })
-    .returning();
-  // A new region starts with the default colleges, not an empty category rail.
-  await seedDefaultCategories(db, row.code);
-  await writeAudit(
-    db,
-    {
-      actorId: c.get('user')!.id,
-      kind: 'admin.region_created',
-      meta: {
-        code: row.code,
-        name: row.name,
-        currency: row.defaultCurrency,
-        default_language: row.defaultLanguage,
-        is_active: !!row.isActive,
+regionRoutes.post(
+  '/regions',
+  defineHandler(invalidates('ref'), async (c) => {
+    const body = validate(regionCreate, await readJson(c.req), INVALID);
+    await checkRefs(c, body);
+    if (!body.translations || !Object.keys(body.translations).length) {
+      fieldErrors({ translations: ['admin.errTranslationsRequired'] });
+    }
+    if (!body.languages || !body.languages.length) fieldErrors({ languages: ['admin.errLanguagesRequired'] });
+    if (!body.languages.includes(body.default_language)) {
+      fieldErrors({ default_language: ['admin.errDefaultLanguageNotSupported'] });
+    }
+    const db = createDb(c.env.DB);
+    if (await regionExists(db, body.code)) fieldErrors({ code: [INVALID] });
+    const [row] = await db
+      .insert(regions)
+      .values({
+        code: body.code,
+        name: body.name,
+        translations: JSON.stringify(body.translations),
+        defaultCurrency: body.currency,
+        defaultLanguage: body.default_language,
+        languages: JSON.stringify(body.languages),
+        timezone: body.timezone,
+        searchEngines: JSON.stringify(body.search_engines ?? []),
+        eduEmailSuffix: JSON.stringify(body.edu_email_suffix ?? []),
+        isActive: body.is_active === false ? 0 : 1,
+        sortOrder: body.sort_order ?? 0,
+        createdAt: new Date().toISOString(),
+      })
+      .returning();
+    // A new region starts with the default colleges, not an empty category rail.
+    await seedDefaultCategories(db, row.code);
+    await writeAudit(
+      db,
+      {
+        actorId: c.get('user')!.id,
+        kind: 'admin.region_created',
+        meta: {
+          code: row.code,
+          name: row.name,
+          currency: row.defaultCurrency,
+          default_language: row.defaultLanguage,
+          is_active: !!row.isActive,
+        },
+        targetType: 'region',
+        targetId: row.code,
       },
-      targetType: 'region',
-      targetId: row.code,
-    },
-    c,
-  );
-  invalidateRegionCache();
-  return c.json(regionJson(row, await resolveLanguage(c)), 201);
-});
+      c,
+    );
+    invalidateRegionCache();
+    c.status(201);
+    return regionJson(row, await resolveLanguage(c));
+  }),
+);
 
 async function getRegionRow(c: Context<AppEnv>): Promise<Region> {
   const [row] = await createDb(c.env.DB)
@@ -289,9 +314,12 @@ async function getRegionRow(c: Context<AppEnv>): Promise<Region> {
   return row;
 }
 
-regionRoutes.get('/regions/:code', async (c) => c.json(regionJson(await getRegionRow(c), await resolveLanguage(c))));
+regionRoutes.get(
+  '/regions/:code',
+  defineHandler(async (c) => regionJson(await getRegionRow(c), await resolveLanguage(c))),
+);
 
-async function updateRegion(c: Context<AppEnv>) {
+const updateRegion = defineHandler(invalidates('ref'), async (c: Context<AppEnv>) => {
   const instance = await getRegionRow(c);
   const body = validate(regionUpdate, await readJson(c.req), INVALID);
   await checkRefs(c, body);
@@ -350,7 +378,7 @@ async function updateRegion(c: Context<AppEnv>) {
     );
     invalidateRegionCache();
   }
-  return c.json(regionJson(row, await resolveLanguage(c)));
-}
+  return regionJson(row, await resolveLanguage(c));
+});
 
-regionRoutes.patch('/regions/:code', invalidates('ref'), updateRegion);
+regionRoutes.patch('/regions/:code', updateRegion);

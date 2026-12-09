@@ -179,7 +179,7 @@ export class AdminRegionsListComponent implements OnInit {
   getEmptyItem(): Partial<AdminRegion> {
     return { 
       code: '', name: '', currency: '', default_language: 'en', 
-      languages: ['en'], timezone: 'Asia/Taipei', search_engines: ['openlibrary'],
+      languages: ['en'], timezone: '', search_engines: ['openlibrary'],
       edu_email_suffix: [], is_active: true, sort_order: 0 
     };
   }

@@ -33,12 +33,12 @@ function offsetAt(ts: number, timeZone: string): number {
 }
 
 function safeZone(timeZone: string | null | undefined): string {
-  if (!timeZone) return 'Asia/Taipei';
+  if (!timeZone) return 'UTC';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone });
     return timeZone;
   } catch {
-    return 'Asia/Taipei';
+    return 'UTC';
   }
 }
 

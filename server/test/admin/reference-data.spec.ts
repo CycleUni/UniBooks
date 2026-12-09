@@ -139,14 +139,28 @@ describe('reference-data writes leave an audit trail', () => {
         currency: 'JPY',
         default_language: 'en',
         languages: ['en'],
+        timezone: 'Asia/Tokyo',
         translations: { en: { name: 'Japan' } },
       },
     });
     expect(reg.status).toBe(201);
+    expect(((await reg.json()) as { timezone: string }).timezone).toBe('Asia/Tokyo');
     expect(await audits('admin.region_created', 'JP')).toHaveLength(1);
     await call('/api/v1/admin/regions/JP', { token: root.token, method: 'PATCH', body: { name: 'Nippon' } });
     const [ru] = await audits('admin.region_updated', 'JP');
     expect(ru.meta.changes).toEqual({ name: { before: 'Japan', after: 'Nippon' } });
+
+    // A region's times are read in its own zone, so it must name a real one.
+    const base = {
+      code: 'KR',
+      name: 'Korea',
+      currency: 'JPY',
+      default_language: 'en',
+      languages: ['en'],
+      translations: { en: { name: 'Korea' } },
+    };
+    expect((await call('/api/v1/admin/regions', { token: root.token, body: base })).status).toBe(400);
+    expect((await call('/api/v1/admin/regions', { token: root.token, body: { ...base, timezone: 'Mars/Olympus' } })).status).toBe(400);
   });
 });
 

@@ -54,7 +54,7 @@ function toRegion(row: Row): RegionDetails {
     currencyCode: String(row.default_currency ?? row.currency ?? row.currency_code ?? ''),
     // Until the owner adds a languages column: the region default plus English.
     languages: languages.length ? languages : Array.from(new Set([defaultLanguage, 'en'])),
-    timezone: String(row.timezone ?? 'Asia/Taipei'),
+    timezone: String(row.timezone ?? 'UTC'),
     searchEngines: stringList(row.search_engines),
     eduEmailSuffix: stringList(row.edu_email_suffix),
     sortOrder: Number(row.sort_order ?? 0) || 0,

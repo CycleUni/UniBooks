@@ -9,12 +9,12 @@
 export const ALLOWED_DAYS = [1, 7, 30, 90, 365, 0];
 export const DEFAULT_DAYS = 30;
 export const MAX_SERIES_DAYS = 365;
-const FALLBACK_TZ = 'Asia/Taipei';
+const FALLBACK_TZ = 'UTC';
 const DAY_MS = 86_400_000;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
-/** A usable IANA zone: the region's, or the project default when it is invalid. */
+/** A usable IANA zone: the region's, or UTC when it is missing or invalid. */
 export function safeTimeZone(tz: string | null | undefined): string {
   if (!tz) return FALLBACK_TZ;
   try {

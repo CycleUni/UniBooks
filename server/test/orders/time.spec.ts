@@ -23,7 +23,9 @@ describe('meetup time parsing', () => {
 
   it('formats in the region timezone', () => {
     expect(formatLocal('2030-01-02T10:30:00.000Z', 'Asia/Taipei')).toBe('2030-01-02 18:30');
-    expect(formatLocal('2030-01-02T10:30:00.000Z', 'Not/AZone')).toBe('2030-01-02 18:30');
+    // A missing or unknown zone reads as UTC, not as any one region's time.
+    expect(formatLocal('2030-01-02T10:30:00.000Z', 'Not/AZone')).toBe('2030-01-02 10:30');
+    expect(formatLocal('2030-01-02T10:30:00.000Z', null)).toBe('2030-01-02 10:30');
   });
 });
 
