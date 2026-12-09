@@ -14,6 +14,15 @@ export default defineConfig({
           // stub that knows no ISBN.
           serviceBindings: { ISBNNET: 'isbnnet-resolver' },
           workers: [
+            // UniAuth, named by the AUTH service binding; the sign-in tests inject their own fake instead.
+            {
+              name: 'uniauth',
+              modules: true,
+              compatibilityDate: '2026-10-01',
+              script: `import { WorkerEntrypoint } from 'cloudflare:workers';
+                export class UniBooksClient extends WorkerEntrypoint { ping() { return { ok: true, data: { client: 'unibooks', env: 'test' } }; } }
+                export default { fetch() { return new Response(null, { status: 404 }); } };`,
+            },
             {
               name: 'isbnnet-resolver',
               modules: true,
@@ -37,6 +46,7 @@ export default defineConfig({
           queueConsumers: {
             'unibooks-email': { maxBatchSize: 10, maxBatchTimeout: 1, maxRetries: 5 },
             'unibooks-push': { maxBatchSize: 20, maxBatchTimeout: 10, maxRetries: 3 },
+            'uniauth-events-unibooks': { maxBatchSize: 10, maxBatchTimeout: 1, maxRetries: 5 },
           },
           // Test-only secrets; production values come from `wrangler secret put`.
           bindings: {

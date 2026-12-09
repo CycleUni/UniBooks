@@ -1,4 +1,5 @@
 import type { Region } from './db';
+import type { UniAuthRpc } from './lib/uniauth';
 
 /** What the ISBNnet resolver's lookup() RPC answers (its src/index.ts, IsbnLookup). */
 export type IsbnnetLookup =
@@ -56,6 +57,10 @@ export interface Env {
   /** Public origin for links built outside a request (queues, cron); see lib/origin.ts. */
   SITE_ORIGIN?: string;
   GOOGLE_CLIENT_ID?: string;
+  /** "uniauth": password and Google sign-in go through the AUTH service (UniAuth); anything else: UniBooks' own. */
+  AUTH_BACKEND?: string;
+  /** UniAuth RPC (UniBooksClient entrypoint). See lib/uniauth.ts. */
+  AUTH?: UniAuthRpc;
   /** Only when the ISBNNET service binding is unavailable (e.g. local dev). */
   ISBNNET_RESOLVER_URL?: string;
   /** Account id for the Analytics Engine SQL API (admin ad statistics). */

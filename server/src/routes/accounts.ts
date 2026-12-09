@@ -68,6 +68,7 @@ import {
 } from '../services/accounts/passkeys';
 import { UUID_RE } from '../lib/uuid';
 import { nowIso } from '../lib/time';
+import { mirrorUser, uniauthEnabled, unwrapAuth } from '../services/accounts/uniauth';
 import { isUniqueViolation } from '../lib/db';
 import { issueMemberToken, verifyMemberToken } from '../lib/member-token';
 import { normalizeStudentNumber } from '../lib/studentNumber';
@@ -933,6 +934,18 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
     apiError(400, 'auth.errValidation');
   }
+  if (uniauthEnabled(c.env)) {
+    // UniAuth checks the (single-use) Turnstile token, the password and its own limits.
+    const exchange = unwrapAuth(
+      await c.env.AUTH!.signInWithPassword({
+        email,
+        password,
+        turnstileToken: typeof challenge === 'string' ? challenge : undefined,
+        clientIp: c.req.header('CF-Connecting-IP'),
+      }),
+    );
+    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user));
+  }
   // Per account too, not only per IP: a password guessed from many IPs.
   // Only wrong passwords count, so the owner's own sign-ins never use it up.
   const failures = outcomeLimit(c, 'login_account_failures', RATES.loginAccountFailures, email.trim().toLowerCase());
@@ -990,6 +1003,19 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
   return c.json({ code: 'auth.loginSuccess', user_id: user.id });
 });
 
+/** The end of a sign-in UniAuth accepted: UniBooks' own ban check, second factor and session. */
+async function finishUniauthSignIn(c: C, user: Awaited<ReturnType<typeof mirrorUser>>, withRegion = false) {
+  if (accountDisabled(user)) apiError(403, 'auth.errAccountDisabled');
+  const second = await beginSecondFactor(c, user);
+  if (second) return second;
+  setSession(c, await issueTokens(c.env, user.id));
+  await touchLastLogin(c.env, user.id);
+  if (!withRegion) return c.json({ code: 'auth.loginSuccess', user_id: user.id });
+  const region = await getRegion(c);
+  const isVerified = region ? await isVerifiedIn(c.env, user.id, region.code) : false;
+  return c.json({ code: 'auth.loginSuccess', user_id: user.id, user: { is_verified: isVerified } });
+}
+
 async function setPassword(c: C, userId: string, password: string): Promise<void> {
   const passwordHash = await hashPassword(password);
   await createDb(c.env.DB).update(users).set({ passwordHash, updatedAt: nowIso() }).where(eq(users.id, userId)).run();
@@ -1010,8 +1036,20 @@ accountRoutes.post('/refresh', rateLimit('refresh_token', RATES.refresh), async 
 });
 
 accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
-  const { credential } = await readJson(c.req);
+  const { credential, nonce } = await readJson(c.req);
   if (!credential || typeof credential !== 'string') apiError(400, 'auth.errMissingCredential');
+  if (uniauthEnabled(c.env)) {
+    const exchange = unwrapAuth(
+      await c.env.AUTH!.signInWithIdToken({
+        provider: 'google',
+        credential,
+        nonce: typeof nonce === 'string' ? nonce : undefined,
+        clientIp: c.req.header('CF-Connecting-IP'),
+      }),
+    );
+    const mirrored = await mirrorUser(c.env, exchange.user);
+    return finishUniauthSignIn(c, mirrored, true);
+  }
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId) {
     console.error('[accounts] Google sign-in is not configured (GOOGLE_CLIENT_ID)');

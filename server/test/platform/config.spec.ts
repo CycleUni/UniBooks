@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import wranglerRaw from '../../wrangler.jsonc?raw';
 import jobsSource from '../../src/jobs/index.ts?raw';
-import { EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME } from '../../src/queues/names';
+import { EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME, UNIAUTH_EVENTS_QUEUE_NAME } from '../../src/queues/names';
 import { PLATFORM_LIMITS, parseRate } from '../../src/middleware/rateLimit';
 
 // wrangler.jsonc is JSON with comments; strip whole-line comments to parse it.
@@ -13,7 +13,9 @@ const config = JSON.parse(wranglerRaw.replace(/^\s*\/\/.*$/gm, '')) as {
 
 describe('wrangler.jsonc matches the code', () => {
   it('every queue consumer is one the Worker dispatches', () => {
-    expect(config.queues.consumers.map((c) => c.queue).sort()).toEqual([EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME].sort());
+    expect(config.queues.consumers.map((c) => c.queue).sort()).toEqual(
+      [EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME, UNIAUTH_EVENTS_QUEUE_NAME].sort(),
+    );
   });
 
   it('every cron trigger has a job', () => {

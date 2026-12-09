@@ -62,7 +62,11 @@
   ],
 
   // The ISBNnet resolver Worker, called in-process instead of over the internet.
-  "services": [{ "binding": "ISBNNET", "service": "isbnnet-resolver" }],
+  "services": [
+    { "binding": "ISBNNET", "service": "isbnnet-resolver" },
+    // UniAuth (the CycleUni account): RPC to its UniBooksClient entrypoint. Used when AUTH_BACKEND is "uniauth".
+    { "binding": "AUTH", "service": "uniauth", "entrypoint": "UniBooksClient" }
+  ],
 
   "durable_objects": {
     "bindings": [
@@ -85,7 +89,9 @@
     ],
     "consumers": [
       { "queue": "unibooks-email", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 },
-      { "queue": "unibooks-push", "max_batch_size": 20, "max_batch_timeout": 10, "max_retries": 3 }
+      { "queue": "unibooks-push", "max_batch_size": 20, "max_batch_timeout": 10, "max_retries": 3 },
+      // Events from UniAuth (the uniauth Worker produces into this queue).
+      { "queue": "uniauth-events-unibooks", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5 }
     ]
   },
 
@@ -102,6 +108,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "DEFAULT_REGION": "TW",
+    // "local" = UniBooks' own accounts (today); "uniauth" = sign in through UniAuth (the uniauth Worker must be deployed).
+    "AUTH_BACKEND": "local",
     "SITE_ORIGIN": "https://unibooks.app",
     "CF_ACCOUNT_ID": "b74f839e7706a8d8e249168846802c14",
     "R2_PUBLIC_URL": "https://assets.unibooks.app",

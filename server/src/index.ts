@@ -28,7 +28,8 @@ import { handleScheduled } from './jobs/index';
 import { handleEmailQueue } from './queues/email';
 import { handlePushQueue } from './queues/push';
 import type { EmailMessage, PushMessage } from './queues/types';
-import { EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME } from './queues/names';
+import { EMAIL_QUEUE_NAME, PUSH_QUEUE_NAME, UNIAUTH_EVENTS_QUEUE_NAME } from './queues/names';
+import { handleUniAuthEvents } from './queues/uniauthEvents';
 
 import { ChatRoom as ChatRoomDO } from './durable-objects/ChatRoom';
 import { UserHub as UserHubDO } from './durable-objects/UserHub';
@@ -119,6 +120,8 @@ const worker = {
       await handleEmailQueue(batch as MessageBatch<EmailMessage>, env);
     } else if (batch.queue === PUSH_QUEUE_NAME) {
       await handlePushQueue(batch as MessageBatch<PushMessage>, env);
+    } else if (batch.queue === UNIAUTH_EVENTS_QUEUE_NAME) {
+      await handleUniAuthEvents(batch, env);
     } else {
       console.warn(`[queue] unhandled queue ${batch.queue}`);
       batch.retryAll();
