@@ -101,6 +101,11 @@ export interface AuthUser {
   role: 'user' | 'staff' | 'admin';
   isStaff: boolean;
   isAdmin: boolean;
+  /**
+   * The regions this staff user manages, null for every region. Set only when staff authority comes from UniAuth
+   * (AUTH_BACKEND=uniauth); undefined means "read staff_managed_regions" (local mode).
+   */
+  managedRegions?: string[] | null;
 }
 
 export interface Variables {

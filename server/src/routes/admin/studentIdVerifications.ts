@@ -8,7 +8,7 @@ import { writeAudit } from '../../services/admin/audit';
 import { assertInScope, scopeOf, scopeWhere } from '../../services/admin/scope';
 import { upsertStudentIdVerification } from '../../services/accounts/edu';
 import { uniauthEnabled } from '../../services/accounts/uniauth';
-import { UNIAUTH_ACCOUNT_URL } from '../../lib/uniauth';
+import { UNIAUTH_ADMIN_URL } from '../../lib/uniauth';
 
 export const studentIdVerificationRoutes = new Hono<AppEnv>();
 
@@ -22,7 +22,7 @@ const managedAtUniauth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!uniauthEnabled(c.env)) return next();
   if (c.req.method === 'GET' && c.req.path.endsWith('/student-id-verifications')) {
     const page = pagination(c.req.url, { allowPageSize: true, maxPageSize: 100 });
-    return c.json({ ...page.wrap([], 0), pending_count: 0, managed_by: 'uniauth', review_url: UNIAUTH_ACCOUNT_URL });
+    return c.json({ ...page.wrap([], 0), pending_count: 0, managed_by: 'uniauth', review_url: UNIAUTH_ADMIN_URL });
   }
   return apiError(409, 'admin.errManagedAtUniauth');
 };

@@ -90,9 +90,25 @@ export interface UniAuthSchoolBrief {
   verifications: { regionCode: string; schoolId: string; method: UniAuthSchoolMethod; expiresAt: number | null }[];
 }
 
+/** A permission's reach (UniAuth docs/07-admin-roles.md): everything, or these regions / schools. */
+export interface UniAuthPermissionScope {
+  global: boolean;
+  regions: string[];
+  schools: string[];
+}
+
+/** What UniBooks' UniAuth entrypoint says about one person's staff roles (docs/02-rpc-api.md §3.7): only UniBooks' own. */
+export interface UniAuthStaffScopes {
+  roles: { role: string; scopeType: 'global' | 'region' | 'school'; scopeValue: string }[];
+  /** Keyed by permission: `unibooks.admin`, `unibooks.staff`. Absent: not held. */
+  permissions: Record<string, UniAuthPermissionScope>;
+}
+
 /** Where UniAuth keeps the passkeys: the RP ID of every credential, and the hosted page to manage them without Related Origin Requests. */
 export const UNIAUTH_PASSKEY_RP_ID = 'cycleuni.com';
 export const UNIAUTH_ACCOUNT_URL = 'https://cycleuni.com/account';
+/** UniAuth's admin app: staff roles, student-ID review, verifications. */
+export const UNIAUTH_ADMIN_URL = 'https://cycleuni.com/account/admin';
 
 export interface UniAuthRpc {
   ping(): UniAuthResult<{ client: string; env: string }>;
@@ -196,6 +212,14 @@ export interface UniAuthRpc {
     image: Uint8Array | ArrayBuffer;
   }): Promise<UniAuthResult<UniAuthStudentIdRequestView>>;
   cancelStudentIdVerification(input: { userId: string; regionCode: string }): Promise<UniAuthResult<{ status: 'cancelled' }>>;
+  // Staff roles (docs/07-admin-roles.md): UniBooks only ever sees its own (`unibooks.*`). Locked, disabled or deleted: empty.
+  getStaffScopes(input: { userId: string }): Promise<UniAuthResult<UniAuthStaffScopes>>;
+  checkStaff(input: {
+    userId: string;
+    permission: 'unibooks.admin' | 'unibooks.staff';
+    regionCode?: string | undefined;
+    schoolId?: string | undefined;
+  }): Promise<UniAuthResult<{ allowed: boolean; scope: UniAuthPermissionScope | null }>>;
 }
 
 /** What UniAuth puts on this product's event queue (UniAuth docs/02-rpc-api.md §5). At-least-once: de-duplicate by eventId. */
@@ -204,6 +228,8 @@ export type UniAuthEvent =
   | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
   | { type: 'account.locked'; userId: string }
   | { type: 'school.changed'; version: number }
+  // The person's roles for that product changed (UniAuth docs/07 §7). Only a signal: drop the cache, ask getStaffScopes again.
+  | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }
   | { type: 'consent.changed'; document: string; version: string }
   // School verification (UniAuth docs/06 §8). Only a signal: re-read getSchoolStatus, never apply it as a delta.
   | {

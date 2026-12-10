@@ -13,6 +13,7 @@ import { createDb, staffManagedRegions } from '../../db';
  */
 export async function managedRegionCodes(env: Env, user: AuthUser): Promise<string[] | null> {
   if (user.isAdmin) return null;
+  if (user.managedRegions !== undefined) return user.managedRegions; // from UniAuth (uniauth mode)
   try {
     const results = await createDb(env.DB)
       .select({ regionCode: staffManagedRegions.regionCode })

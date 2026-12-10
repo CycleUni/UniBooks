@@ -14,6 +14,8 @@ import { UUID_RE } from '../../lib/uuid';
  */
 export async function managedRegions(db: Database, user: AuthUser): Promise<string[] | null> {
   if (user.isAdmin) return null;
+  // AUTH_BACKEND=uniauth: the regions come from UniAuth with the request's user, never from staff_managed_regions.
+  if (user.managedRegions !== undefined) return user.managedRegions;
   const rows = await db
     .select({ code: staffManagedRegions.regionCode })
     .from(staffManagedRegions)

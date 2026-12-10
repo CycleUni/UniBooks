@@ -5,6 +5,7 @@ import { revokeAllTokensForUser } from '../services/accounts/tokens';
 import { mergeAccounts } from '../services/accounts/merge';
 import { markSchoolFresh, syncSchoolMirror } from '../services/accounts/schoolData';
 import { uniauthEnabled } from '../services/accounts/uniauth';
+import { dropStaffCache } from '../services/accounts/staffAuthority';
 
 /**
  * UNIAUTH_EVENTS consumer (UniAuth docs/02-rpc-api.md §5). Delivery is at-least-once, so each eventId is handled once
@@ -17,6 +18,8 @@ import { uniauthEnabled } from '../services/accounts/uniauth';
  *                     data changed at UniAuth. A signal only (unordered, maybe repeated): read getSchoolStatus again and
  *                     overwrite the local mirror (services/accounts/schoolData.ts). A failed read retries the message.
  *                     UniAuth mails the review result itself, so student_id_decided needs nothing more than the refresh.
+ *   staff.changed   : the person's UniBooks staff roles changed at UniAuth → drop the cached authority (services/accounts/staffAuthority.ts);
+ *                     the next request asks getStaffScopes. Other isolates catch up within the 60 s cache TTL.
  *   school.changed / consent.changed : not used here yet.
  */
 export async function handleUniAuthEvents(batch: MessageBatch<unknown>, env: Env): Promise<void> {
@@ -40,10 +43,15 @@ export async function handleUniAuthEvents(batch: MessageBatch<unknown>, env: Env
 
 async function apply(event: UniAuthEventMessage, env: Env): Promise<void> {
   switch (event.type) {
+    case 'staff.changed':
+      dropStaffCache(event.userId);
+      return;
     case 'account.deleted':
+      dropStaffCache(event.userId);
       if (await getUser(env, event.userId)) await deleteAccount(env, event.userId);
       return;
     case 'account.locked':
+      dropStaffCache(event.userId);
       await revokeAllTokensForUser(env, event.userId);
       return;
     case 'account.merged':

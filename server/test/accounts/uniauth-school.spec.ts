@@ -51,6 +51,10 @@ function fakeAuth(over: Record<string, unknown> = {}) {
     unbindSchoolVerification: vi.fn(),
     submitStudentIdVerification: vi.fn(),
     cancelStudentIdVerification: vi.fn(),
+    // Staff power comes from UniAuth in this mode: every user here is a UniAuth admin, so the admin routes under test are reachable.
+    getStaffScopes: vi
+      .fn()
+      .mockResolvedValue(ok({ roles: [], permissions: { 'unibooks.admin': { global: true, regions: [], schools: [] } } })),
     ...over,
   };
   return { auth, env: { ...env, AUTH_BACKEND: 'uniauth', AUTH: auth as unknown as UniAuthRpc } as typeof env };

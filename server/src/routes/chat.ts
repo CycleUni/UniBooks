@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { managedRegionCodes } from '../services/messaging/staffScope';
+import { effectiveStaff } from '../services/accounts/staffAuthority';
 import { readCapped } from '../lib/body';
 import { CHAT_APP_ID, chatRoomStub } from '../lib/chat';
 import { verifyToken, InvalidTokenError, type ChatTokenPayload } from '../lib/jwt';
@@ -168,13 +169,18 @@ async function roomAccess(c: Context<AppEnv>, roomId: string): Promise<RoomAcces
     // A non-participant observer is a moderator reading a reported chat;
     // the token outlives a demotion or a region taken away, these checks
     // do not.
-    if (!person.isStaff) return text('Forbidden: Not a participant', 403);
+    // uniauth mode: the moderator's power is UniAuth's (none when it cannot answer), not the local role.
+    const authority = await effectiveStaff(c.env, person.id);
+    const isStaff = authority ? authority.isStaff : person.isStaff;
+    const isAdmin = authority ? authority.isAdmin : person.isAdmin;
+    if (!isStaff) return text('Forbidden: Not a participant', 403);
     const scope = await managedRegionCodes(c.env, {
       id: person.id,
       email: person.email,
-      role: person.isAdmin ? 'admin' : 'staff',
+      role: isAdmin ? 'admin' : 'staff',
       isStaff: true,
-      isAdmin: person.isAdmin,
+      isAdmin,
+      ...(authority ? { managedRegions: authority.managedRegions } : {}),
     });
     if (scope !== null && !scope.includes(conv.region_code)) return text('Forbidden: Region not managed', 403);
   }

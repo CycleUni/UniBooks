@@ -7,12 +7,15 @@ import { createDb, users } from '../db';
 import { verifyToken, InvalidTokenError } from '../lib/jwt';
 import { apiError } from '../lib/http';
 import { uniauthEnabled } from '../services/accounts/uniauth';
+import { effectiveStaff } from '../services/accounts/staffAuthority';
 
 /**
  * Resolve the access token to a *current* user row. The token carries only
  * the user id: whether the account is still active, banned, or staff is read
  * from D1 on every request, so a ban or demotion takes effect immediately
  * rather than when the 15-minute token runs out.
+ * AUTH_BACKEND=uniauth: staff and admin power come from UniAuth's staff roles instead of `users.role`
+ * (services/accounts/staffAuthority.ts); the local role column is ignored, and an unreachable UniAuth means no staff power.
  */
 async function resolveUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], token: string): Promise<(AuthUser & { authTime: number }) | null> {
   let userId: string;
@@ -30,6 +33,18 @@ async function resolveUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], token: s
     .where(eq(users.id, userId))
     .limit(1);
   if (!row || !row.isActive || row.isBanned) return null;
+  const authority = await effectiveStaff(c.env, row.id);
+  if (authority) {
+    return {
+      id: row.id,
+      email: row.email,
+      role: authority.role,
+      isStaff: authority.isStaff,
+      isAdmin: authority.isAdmin,
+      managedRegions: authority.managedRegions,
+      authTime: typeof authTime === 'number' ? authTime : 0,
+    };
+  }
   return {
     id: row.id,
     email: row.email,

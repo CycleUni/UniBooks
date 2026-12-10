@@ -6,12 +6,14 @@ import type { AppEnv } from '../../env';
 import { disconnectUser } from '../../services/messaging/disconnect';
 import { createDb, regionVerifications, regions, schools, staffManagedRegions, users, type Database, type User } from '../../db';
 import { apiError, pagination, readJson } from '../../lib/http';
+import { UNIAUTH_ADMIN_URL } from '../../lib/uniauth';
 import { getRegion, liveVerification } from '../../lib/region';
 import { requireAdmin } from '../../middleware/auth';
 import { verificationExpiry } from '../../services/accounts/edu';
 import { displayName } from '../../services/accounts/users';
 import { probeSchoolMirror } from '../../services/accounts/schoolData';
 import { uniauthEnabled } from '../../services/accounts/uniauth';
+import { staffAuthorityOf, staffAuthorityToShow, type StaffAuthority } from '../../services/accounts/staffAuthority';
 import { writeAudit } from '../../services/admin/audit';
 import { localized, resolveLanguage } from '../../services/admin/i18n';
 import { adminSchoolFilterId } from '../../services/admin/schoolCodes';
@@ -101,8 +103,40 @@ function schoolLabel(v: VerificationRow, lang: string | null): string {
   return lang ? localized(v.schoolTranslations, lang, 'name', v.schoolName) : v.schoolName;
 }
 
-export function userJson(u: User, verifications: VerificationRow[], lang: string | null, managed: string[] = []) {
+/** uniauth mode: each person's UniBooks authority from UniAuth (display only, cached 60 s; none when it cannot answer). Local mode: empty. */
+async function authoritiesFor(c: Context<AppEnv>, ids: string[]): Promise<Map<string, StaffAuthority>> {
+  const out = new Map<string, StaffAuthority>();
+  if (!uniauthEnabled(c.env)) return out;
+  await Promise.all(
+    [...new Set(ids)].map(async (id) => {
+      const a = await staffAuthorityToShow(c.env, id);
+      if (a) out.set(id, a);
+    }),
+  );
+  return out;
+}
+
+/** `role`/`managed_regions` are the local columns, or UniAuth's staff authority when one is given (uniauth mode). */
+export function userJson(
+  u: User,
+  verifications: VerificationRow[],
+  lang: string | null,
+  managed: string[] = [],
+  authority?: StaffAuthority,
+) {
   const primary = verifications[0];
+  const role = authority ? authority.role : u.role;
+  const managedRegions = authority
+    ? authority.role === 'staff'
+      ? authority.managedRegions
+      : authority.role === 'admin'
+        ? null
+        : []
+    : u.role === 'admin'
+      ? null
+      : u.role === 'staff'
+        ? managed
+        : [];
   return {
     id: u.id,
     email: u.email,
@@ -116,9 +150,9 @@ export function userJson(u: User, verifications: VerificationRow[], lang: string
     is_verified: verifications.length > 0,
     verified_at: primary ? primary.verifiedAt : null,
     created_at: u.createdAt,
-    role: u.role,
+    role,
     // A super admin manages every region (null); staff the ones ticked for them; others none.
-    managed_regions: u.role === 'admin' ? null : u.role === 'staff' ? managed : [],
+    managed_regions: managedRegions,
     regions: verifications.map((v) => v.regionCode),
     verifications: verifications.map((v) => ({
       region: v.regionCode,
@@ -133,8 +167,12 @@ export function userJson(u: User, verifications: VerificationRow[], lang: string
 
 async function serializeOne(c: Context<AppEnv>, db: Database, u: User) {
   await probeSchoolMirror(c.env, [u.id]);
-  const [vs, managed] = await Promise.all([activeVerifications(db, [u.id], await scopeOf(c)), managedRegionsFor(db, [u.id])]);
-  return userJson(u, vs.get(u.id) ?? [], await resolveLanguage(c), managed.get(u.id));
+  const [vs, managed, auth] = await Promise.all([
+    activeVerifications(db, [u.id], await scopeOf(c)),
+    managedRegionsFor(db, [u.id]),
+    authoritiesFor(c, [u.id]),
+  ]);
+  return userJson(u, vs.get(u.id) ?? [], await resolveLanguage(c), managed.get(u.id), auth.get(u.id));
 }
 
 /** Users a region manager may see: verified (any state) in a managed region, or never verified anywhere. */
@@ -177,8 +215,12 @@ userRoutes.get('/users', async (c) => {
   }
   const isActive = c.req.query('is_active');
   if (isActive !== undefined) conds.push(eq(users.isActive, isActive.toLowerCase() === 'true' ? 1 : 0));
-  // The managers page lists only accounts that hold admin rights.
-  if (c.req.query('role') === 'managers') conds.push(inArray(users.role, ['staff', 'admin']));
+  // The managers page lists only accounts that hold admin rights. Under uniauth mode who holds them is UniAuth's: there is no
+  // list to read here, so the page gets an empty one and the pointer to where roles are managed.
+  if (c.req.query('role') === 'managers') {
+    if (uniauthEnabled(c.env)) return c.json({ ...page.wrap([], 0), managed_by: 'uniauth', admin_url: UNIAUTH_ADMIN_URL });
+    conds.push(inArray(users.role, ['staff', 'admin']));
+  }
   const school = c.req.query('school');
   if (school) {
     const schoolId = await adminSchoolFilterId(db, (await getRegion(c))?.code ?? null, school);
@@ -214,9 +256,13 @@ userRoutes.get('/users', async (c) => {
     rows.filter((u) => u.role === 'staff').map((u) => u.id),
   );
   const lang = await resolveLanguage(c);
+  const auth = await authoritiesFor(
+    c,
+    rows.map((u) => u.id),
+  );
   return c.json(
     page.wrap(
-      rows.map((u) => userJson(u, vs.get(u.id) ?? [], lang, managed.get(u.id))),
+      rows.map((u) => userJson(u, vs.get(u.id) ?? [], lang, managed.get(u.id), auth.get(u.id))),
       n,
     ),
   );
@@ -293,7 +339,12 @@ userRoutes.patch('/users/:id', async (c) => {
   if ('is_active' in data) {
     const value = data.is_active;
     if (typeof value !== 'boolean') apiError(400, 'admin.errInvalidField');
-    if (!value && (instance.role === 'staff' || instance.role === 'admin')) apiError(400, 'admin.errForbiddenField');
+    if (!value) {
+      // Staff accounts are not switched off from here. uniauth mode: who is staff is UniAuth's; if it cannot say, refuse.
+      const theirs = uniauthEnabled(c.env) ? await staffAuthorityOf(c.env, instance.id) : undefined;
+      const isStaff = theirs === undefined ? instance.role === 'staff' || instance.role === 'admin' : theirs === null || theirs.isStaff;
+      if (isStaff) apiError(400, 'admin.errForbiddenField');
+    }
     if (!!instance.isActive !== value) {
       // A sign-up not yet confirmed by email (no password, no Google link) or a
       // deleted account is never switched on from here: that would skip the
@@ -396,6 +447,8 @@ userRoutes.patch('/users/:id', async (c) => {
 // ---------------------------------------------------------------------------
 
 userRoutes.patch('/managers/:id', requireAdmin(), async (c) => {
+  // uniauth mode: roles and regions are granted at UniAuth (its admin app); a local edit would change nothing real, so none is made.
+  if (uniauthEnabled(c.env)) apiError(409, 'admin.errRolesAtUniauth', { admin_url: UNIAUTH_ADMIN_URL });
   const db = createDb(c.env.DB);
   const id = uuidId(c.req.param('id'));
   const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);

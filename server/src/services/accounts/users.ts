@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import { and, asc, eq, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { AppEnv, Env } from '../../env';
+import { effectiveStaff } from './staffAuthority';
 import {
   createDb,
   listings,
@@ -204,7 +205,15 @@ export async function serializeUser(c: Context<AppEnv>, user: User): Promise<Rec
       .first<{ at: string | null }>();
     if (row) user = { ...user, schoolPromptedAt: row.at };
   }
-  const isStaff = isStaffRole(user.role);
+  // uniauth mode: role and managed regions are UniAuth's (none if it cannot answer), the row's role column is not read.
+  // The request's own user already carries it (authMiddleware asked); only another subject needs a lookup.
+  const me = c.get('user');
+  const authority =
+    me && me.id === user.id && me.managedRegions !== undefined
+      ? { role: me.role, isStaff: me.isStaff, isAdmin: me.isAdmin, managedRegions: me.managedRegions }
+      : await effectiveStaff(c.env, user.id);
+  const role = authority ? authority.role : user.role;
+  const isStaff = authority ? authority.isStaff : isStaffRole(user.role);
   const langP = resolveLanguage(c);
   const [region, lang, verifications, declared, lapsed, reputation, managedRegions, active, organizations, staffedDrives] =
     await Promise.all([
@@ -214,7 +223,7 @@ export async function serializeUser(c: Context<AppEnv>, user: User): Promise<Rec
       declaredSchoolsOf(c.env, user.id),
       lapsedVerificationsOf(c.env, user.id),
       reputationOf(c.env, user.id),
-      isStaff ? managedRegionsOf(c.env, user.id) : Promise.resolve([]),
+      authority ? Promise.resolve(authority.managedRegions ?? []) : isStaff ? managedRegionsOf(c.env, user.id) : Promise.resolve([]),
       activeRegions(c.env),
       langP.then((l) => organizationsAdministeredBy(c.env, user.id, l)),
       langP.then((l) => drivesStaffedBy(c.env, user.id, l)),
@@ -322,7 +331,7 @@ export async function serializeUser(c: Context<AppEnv>, user: User): Promise<Rec
     show_avatar: !!user.showAvatar,
     last_seen_bought_orders_at: user.lastSeenBoughtOrdersAt ?? null,
     last_seen_sold_orders_at: user.lastSeenSoldOrdersAt ?? null,
-    role: user.role,
+    role,
     managed_regions: managedRegions,
     // The organizations this account runs (book drives, rosters).
     organizations,
