@@ -14,7 +14,7 @@ export interface UniAuthUser {
   givenName: string | null;
   familyName: string | null;
   avatarUrl: string | null;
-  locale: 'zh-TW' | 'en';
+  locale: 'zh-TW' | 'zh-HK' | 'en';
   tokenVersion: number;
   profileVersion: number;
   hasPassword: boolean;
