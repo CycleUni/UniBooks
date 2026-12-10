@@ -1881,6 +1881,9 @@ export const en: Record<string, string> = {
   'admin.errManagedAtUniauth': 'Student ID requests are reviewed in the CycleUni Account admin, not here.',
   'admin.errSchoolIdAtUniauth': 'A school\'s code and region are part of its id at the CycleUni Account and cannot be changed while verifications are kept there.',
   'admin.errSchoolDataAtUniauth': 'Verification and the school it names are managed in the CycleUni Account and cannot be changed here.',
-  'admin.studentIdManagedNotice': 'Student ID requests are now reviewed in the CycleUni Account admin (UniAuth). This list stays empty here, so there is only one review.',
-  'admin.studentIdManagedOpen': 'Open the CycleUni Account',
+  'admin.studentIdManagedNotice': 'Student ID requests are reviewed in the CycleUni Account admin (UniAuth), by platform admins and by regional reviewers for their own regions. This list stays empty here, so there is only one review.',
+  'admin.studentIdManagedOpen': 'Open the CycleUni Account admin',
+  'admin.errRolesAtUniauth': 'Roles and managed regions are granted in the CycleUni Account admin (UniAuth), not here.',
+  'admin.rolesManagedNotice': 'Admin and staff roles, and the regions staff manage, are now granted in the CycleUni Account admin (UniAuth). Changes made there apply here within a minute; nothing can be edited on this page.',
+  'admin.rolesManagedOpen': 'Open the CycleUni Account admin',
 };

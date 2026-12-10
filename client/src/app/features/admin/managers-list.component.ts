@@ -56,6 +56,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
     AdminPickCellComponent,
   ],
   template: `
+    <div *ngIf="managedAtUniauth" class="admin-notice" role="note">
+      <p>{{ 'admin.rolesManagedNotice' | t }}</p>
+      <a *ngIf="adminUrl" [href]="adminUrl" target="_blank" rel="noopener noreferrer">{{ 'admin.rolesManagedOpen' | t }}</a>
+    </div>
+
     <div class="admin-filters">
       <ui-search-bar
         [placeholder]="
@@ -71,7 +76,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
         (ngModelChange)="reload()"
         [searchable]="false"
       ></ui-dropdown>
-      <ui-button *ngIf="isSuperuser && !adding" class="add-manager-btn" (onClick)="openAdd()">
+      <ui-button *ngIf="isSuperuser && !adding && !managedAtUniauth" class="add-manager-btn" (onClick)="openAdd()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <line x1="12" y1="5" x2="12" y2="19"></line>
           <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -445,6 +450,10 @@ export class AdminManagersListComponent {
 
   isSuperuser = false;
 
+  /** Set when the server says roles live at UniAuth (AUTH_BACKEND=uniauth): the list is empty here and nothing is editable. */
+  managedAtUniauth = false;
+  adminUrl = '';
+
   get pageIds(): (string | number)[] {
     return this.users.filter((u) => this.canManage(u)).map((u) => u.id);
   }
@@ -529,6 +538,8 @@ export class AdminManagersListComponent {
         next: (res) => {
           this.users = res.results;
           this.total = res.count;
+          this.managedAtUniauth = res.managed_by === 'uniauth';
+          this.adminUrl = res.admin_url ?? '';
           this.loading = false;
           this.loaded = true;
           this.cdr.markForCheck();

@@ -1877,6 +1877,9 @@ export const zhTW: Record<string, string> = {
   'admin.errManagedAtUniauth': '學生證申請已改在 CycleUni 帳號後台審核，這裡不處理。',
   'admin.errSchoolIdAtUniauth': '學校的代碼與地區是它在 CycleUni 帳號裡的識別碼的一部分，驗證資料在那裡保管時無法變更。',
   'admin.errSchoolDataAtUniauth': '驗證狀態與其對應的學校由 CycleUni 帳號管理，無法在此變更。',
-  'admin.studentIdManagedNotice': '學生證申請現在由 CycleUni 帳號後台（UniAuth）審核，這份清單在此會保持空白，確保只有一套審核。',
-  'admin.studentIdManagedOpen': '開啟 CycleUni 帳號',
+  'admin.studentIdManagedNotice': '學生證申請現在由 CycleUni 帳號後台（UniAuth）審核，平台管理員與負責各地區的審核人員都在那裡處理。這份清單在此會保持空白，確保只有一套審核。',
+  'admin.studentIdManagedOpen': '開啟 CycleUni 帳號後台',
+  'admin.errRolesAtUniauth': '管理員與工作人員的角色、管理地區改在 CycleUni 帳號後台（UniAuth）授予，這裡不處理。',
+  'admin.rolesManagedNotice': '管理員與工作人員的角色、以及工作人員管理的地區，現在都在 CycleUni 帳號後台（UniAuth）授予。在那裡的變更約一分鐘內會在這裡生效；這個頁面無法編輯。',
+  'admin.rolesManagedOpen': '開啟 CycleUni 帳號後台',
 };

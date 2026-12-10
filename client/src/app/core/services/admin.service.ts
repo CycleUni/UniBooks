@@ -413,8 +413,8 @@ export class AdminService {
   }
 
 
-  getUsers(opts: { page?: number; q?: string; show_email?: string; is_active?: string; school?: string; region?: string; role?: 'managers' } = {}): Observable<Paginated<AdminUser>> {
-    return this.http.get<Paginated<AdminUser>>('/admin/users', { params: buildParams(opts) });
+  getUsers(opts: { page?: number; q?: string; show_email?: string; is_active?: string; school?: string; region?: string; role?: 'managers' } = {}): Observable<Paginated<AdminUser> & { managed_by?: 'uniauth'; admin_url?: string }> {
+    return this.http.get<Paginated<AdminUser> & { managed_by?: 'uniauth'; admin_url?: string }>('/admin/users', { params: buildParams(opts) });
   }
 
   getUser(id: string | number): Observable<AdminUser> {
