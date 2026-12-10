@@ -379,7 +379,8 @@ export class UiWelcomeDialog implements OnInit, OnDestroy {
     const clean = url.split('?')[0].split('#')[0].toLowerCase();
     const parts = clean.split('/').filter(Boolean);
     const segment = parts.length > 1 && parts[0].length === 2 ? parts[1] : parts[0];
-    return ['login', 'register', 'verify', 'forgot-password', 'admin'].includes(segment);
+    // /terms: someone who has to accept new terms sees them first, not a school picker on top of them.
+    return ['login', 'register', 'verify', 'forgot-password', 'terms', 'admin'].includes(segment);
   }
 
   private checkEligibility(): void {

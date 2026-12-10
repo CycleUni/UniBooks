@@ -126,6 +126,15 @@ describe('UiWelcomeDialog', () => {
     expect(component.isOpen).toBe(false);
   });
 
+  it('stays closed on /terms, so the school picker does not cover the terms to accept', () => {
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/tw/terms?returnUrl=%2Ftw%2Faccount');
+    fixture = TestBed.createComponent(UiWelcomeDialog);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(component.isOpen).toBe(false);
+  });
+
   it('calling onSkip marks prompted via setDeclaredSchool with null and closes dialog', () => {
     fixture.detectChanges();
     expect(component.isOpen).toBe(true);
