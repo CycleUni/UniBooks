@@ -93,6 +93,40 @@ describe('VerificationComponent', () => {
       expect(component.resendCooldownSeconds).toBeGreaterThan(0);
     });
 
+    it('under UniAuth, says the link opens a CycleUni Account page', () => {
+      const renew = vi.fn().mockReturnValue(of({ code: 'acct.sentVerification', edu_email: 'b@ntu.edu.tw' }));
+      (component as any).accountService = { renewVerification: renew };
+      (component as any).uniauthSchool = true;
+      component.verifications = [
+        { region: 'TW', edu_email: 'b@ntu.edu.tw', verified_at: '2025-01-01T00:00:00Z', expires_at: inDays(5) },
+      ];
+      component.onVerifyWithOldEmail();
+      expect(component.clientVerifyMsg).toBe('acct.sentVerificationUniauth');
+    });
+
+    it('one-click verify: a link sent instead of an instant verification is announced, not toasted as success', () => {
+      (component as any).accountService = {
+        autoVerifyEduEmail: vi.fn().mockReturnValue(of({ code: 'acct.sentVerification', edu_email: 'me@ntu.edu.tw' })),
+      };
+      const toast = vi.spyOn((component as any).toast, 'success');
+      component.onAutoVerify();
+      expect(component.autoVerifyIsError).toBe(false);
+      expect(component.autoVerifyMessage).toBe(en['acct.sentVerificationUniauth']);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('re-reads the profile when the person returns to the tab while an address is pending', () => {
+      const clear = vi.fn();
+      (component as any).accountService = { clearProfileCache: clear };
+      const load = vi.spyOn(component, 'loadProfile').mockImplementation(() => {});
+      (component as any).onTabVisible();
+      expect(load).not.toHaveBeenCalled(); // nothing pending: no extra request
+      component.pendingEduEmail = 'me@ntu.edu.tw';
+      (component as any).onTabVisible();
+      expect(clear).toHaveBeenCalled();
+      expect(load).toHaveBeenCalledTimes(1);
+    });
+
     it("offers a lapsed verification's old address, and a new one when changing", () => {
       const mail = vi.spyOn(component as any, 'submitEduVerification').mockImplementation(() => {});
       component.verifications = [];
@@ -492,6 +526,46 @@ describe('VerificationComponent', () => {
       });
       expect(component.studentNumberInput).toBe('');
       expect(component.selectedStudentIdFile).toBeNull();
+    });
+
+    it('under UniAuth, sends the photo with the submission as one request (no separate upload)', async () => {
+      component.selectedSchoolCode = 'CLUT';
+      component.studentNumberInput = 'c10901234';
+      const file = new File(['dummy'], 'card.jpg', { type: 'image/jpeg' });
+      component.selectedStudentIdFile = file;
+
+      const uploadSpy = vi.fn();
+      const oneShot = vi.fn().mockReturnValue(of({ id: 'req-1', status: 'pending', school: 'CLUT', student_number: 'C10901234' }));
+      (component as any).uniauthSchool = true;
+      (component as any).accountService = {
+        uploadStudentIdPhoto: uploadSpy,
+        submitStudentIdVerificationUpload: oneShot,
+        getStudentIdVerification: vi.fn().mockReturnValue(of({ request: { id: 'req-1', status: 'pending' } })),
+      };
+
+      await component.onSubmitStudentIdVerification();
+
+      expect(oneShot).toHaveBeenCalledWith(file, 'CLUT', 'C10901234');
+      expect(uploadSpy).not.toHaveBeenCalled();
+      expect(component.studentIdError).toBe('');
+      expect(component.selectedStudentIdFile).toBeNull();
+    });
+
+    it('shows a UniAuth refusal by its code (409 school.errPending), not by status', async () => {
+      component.selectedSchoolCode = 'CLUT';
+      component.studentNumberInput = 'C10901234';
+      component.selectedStudentIdFile = new File(['d'], 'card.jpg', { type: 'image/jpeg' });
+      (component as any).uniauthSchool = true;
+      (component as any).accountService = {
+        submitStudentIdVerificationUpload: vi
+          .fn()
+          .mockReturnValue(throwError(() => ({ status: 409, error: { error: { code: 'school.errPending' } } }))),
+        getStudentIdVerification: vi.fn().mockReturnValue(of({ request: null })),
+      };
+
+      await component.onSubmitStudentIdVerification();
+
+      expect(component.studentIdError).toBe(en['school.errPending']);
     });
 
     it('displays pending request and allows user to cancel it', async () => {

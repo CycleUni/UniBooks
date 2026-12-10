@@ -878,6 +878,20 @@ export class AuthStore {
     return { state, provider: 'uniauth', manageUrl };
   }
 
+  /**
+   * Where school verification lives (/auth/config): 'uniauth' means the campus e-mail link is confirmed on a CycleUni
+   * Account page (this app re-reads the status when the person comes back) and a student-ID photo is sent with the
+   * submission as one multipart request; 'local' keeps the old flow. Decided once per page; 'local' when the config is unreachable.
+   */
+  async schoolVerificationProvider(): Promise<'local' | 'uniauth'> {
+    try {
+      const config = await firstValueFrom(this.getAuthConfig());
+      return config?.school_verification?.provider === 'uniauth' ? 'uniauth' : 'local';
+    } catch {
+      return 'local';
+    }
+  }
+
   loginWithGoogle(credential: string): Observable<any> {
     return this.http.post<any>('/auth/google', { credential }).pipe(
       switchMap(response => this.withSecondStep(response)),

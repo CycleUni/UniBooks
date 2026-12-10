@@ -340,8 +340,30 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
     });
   }
 
+  /** Whether school verification lives at UniAuth (see AuthStore.schoolVerificationProvider). */
+  private async schoolDataAtUniauth(): Promise<boolean> {
+    if (typeof this.authStore.schoolVerificationProvider !== 'function') return false;
+    return (await this.authStore.schoolVerificationProvider()) === 'uniauth';
+  }
+
+  /**
+   * Under UniAuth the e-mail link opens a CycleUni Account page that confirms the address. When the person comes back to
+   * this tab, read the status again so the page shows the result without a manual reload.
+   */
+  /** Set once the config is known (asked when the page opens, long before a form is filled); false until then and in local mode. */
+  private uniauthSchool = false;
+
+  private readonly onTabVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && this.pendingEduEmail && !this.isLoading) {
+      this.accountService.clearProfileCache?.();
+      this.loadProfile();
+    }
+  };
+
   ngOnInit() {
     this.clearLegacyPendingVerificationState();
+    void this.schoolDataAtUniauth().then((v) => (this.uniauthSchool = v));
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onTabVisible);
     this.loadProfile();
     this.loadSchoolsMetadata();
     this.loadStudentIdVerification();
@@ -354,6 +376,7 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onTabVisible);
     this.stopResendCountdown();
     this.stopGoogleRefreshTimer();
     if (this.googleTeardown) {
@@ -676,7 +699,7 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
       next: () => {
         this.isLoading = false;
         this.verifyIsError = false;
-        this.clientVerifyMsg = 'acct.sentVerification';
+        this.clientVerifyMsg = this.uniauthSchool ? 'acct.sentVerificationUniauth' : 'acct.sentVerification';
         this.eduEmail = normalizedEmail;
         this.pendingEduEmail = normalizedEmail;
         this.isEditingPendingEmail = false;
@@ -768,9 +791,15 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
     this.cdr.markForCheck();
 
     this.accountService.autoVerifyEduEmail().subscribe({
-      next: () => {
+      next: (res) => {
         this.isLoading = false;
         this.autoVerifyIsError = false;
+        if (res?.code === 'acct.sentVerification') {
+          // UniAuth had not confirmed the sign-in address itself, so it mailed a link instead of verifying at once.
+          this.autoVerifyMessage = this.i18n.t('acct.sentVerificationUniauth');
+          this.cdr.markForCheck();
+          return;
+        }
         this.autoVerifyMessage = '';
         this.toast.success(this.i18n.t('acct.verifySuccess'));
         this.loadProfile();
@@ -806,7 +835,7 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
         this.isLoading = false;
         this.verifyIsError = false;
         if (res.code === 'acct.sentVerification') {
-          this.clientVerifyMsg = 'acct.sentVerification';
+          this.clientVerifyMsg = this.uniauthSchool ? 'acct.sentVerificationUniauth' : 'acct.sentVerification';
           this.startResendCooldown(180);
         } else {
           this.clientVerifyMsg = 'acct.verifySuccess';
@@ -1052,16 +1081,24 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
     this.cdr.markForCheck();
 
     try {
-      const uploadRes = await firstValueFrom(
-        this.accountService.uploadStudentIdPhoto(this.selectedStudentIdFile, school.code),
-      );
-      await firstValueFrom(
-        this.accountService.submitStudentIdVerification({
-          school: school.code,
-          student_number: this.studentNumberInput.trim().toUpperCase(),
-          image: uploadRes.url,
-        }),
-      );
+      const studentNumber = this.studentNumberInput.trim().toUpperCase();
+      if (this.uniauthSchool) {
+        // One multipart request: the server forwards the photo to UniAuth, which stores it for the review.
+        await firstValueFrom(
+          this.accountService.submitStudentIdVerificationUpload(this.selectedStudentIdFile, school.code, studentNumber),
+        );
+      } else {
+        const uploadRes = await firstValueFrom(
+          this.accountService.uploadStudentIdPhoto(this.selectedStudentIdFile, school.code),
+        );
+        await firstValueFrom(
+          this.accountService.submitStudentIdVerification({
+            school: school.code,
+            student_number: studentNumber,
+            image: uploadRes.url,
+          }),
+        );
+      }
       this.isSubmittingStudentId = false;
       this.isResubmittingStudentId = false;
       this.onRemoveStudentIdPhoto();

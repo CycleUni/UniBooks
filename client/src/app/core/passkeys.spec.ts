@@ -343,6 +343,32 @@ describe('AuthStore Passkey API', () => {
     });
   });
 
+  describe('schoolVerificationProvider (where school verification lives)', () => {
+    const ask = (config: object, status = 200) => {
+      const promise = authStore.schoolVerificationProvider();
+      const req = httpMock.expectOne('/auth/config');
+      if (status === 200) req.flush(config);
+      else req.flush('no', { status, statusText: 'x' });
+      return promise;
+    };
+
+    it('uniauth when /auth/config says so', async () => {
+      expect(await ask({ school_verification: { provider: 'uniauth', manage_url: 'https://cycleuni.com/account' } })).toBe('uniauth');
+    });
+
+    it('local for the local backend', async () => {
+      expect(await ask({ school_verification: { provider: 'local' } })).toBe('local');
+    });
+
+    it('local for an old server that does not say', async () => {
+      expect(await ask({ google_client_id: '' })).toBe('local');
+    });
+
+    it('local when the config cannot be read', async () => {
+      expect(await ask({}, 500)).toBe('local');
+    });
+  });
+
   describe('passkeyAccess (UniAuth passkeys over Related Origin Requests)', () => {
     const configure = (passkeys: unknown) => {
       const promise = authStore.passkeyAccess();

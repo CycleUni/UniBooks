@@ -593,8 +593,8 @@ export class AdminService {
 
   getStudentIdVerifications(
     opts: { page?: number; page_size?: number; status?: string; school?: string; region?: string } = {},
-  ): Observable<Paginated<AdminStudentIdVerification> & { pending_count: number }> {
-    return this.http.get<Paginated<AdminStudentIdVerification> & { pending_count: number }>('/admin/student-id-verifications', {
+  ): Observable<Paginated<AdminStudentIdVerification> & { pending_count: number; managed_by?: 'uniauth'; review_url?: string }> {
+    return this.http.get<Paginated<AdminStudentIdVerification> & { pending_count: number; managed_by?: 'uniauth'; review_url?: string }>('/admin/student-id-verifications', {
       params: buildParams(opts),
     });
   }

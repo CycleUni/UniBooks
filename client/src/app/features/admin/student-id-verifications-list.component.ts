@@ -53,6 +53,11 @@ import { RegionService } from '../../core/region.service';
       ></ui-dropdown>
     </div>
 
+    <div *ngIf="managedAtUniauth" class="admin-notice" role="note">
+      <p>{{ 'admin.studentIdManagedNotice' | t }}</p>
+      <a *ngIf="reviewUrl" [href]="reviewUrl" target="_blank" rel="noopener noreferrer">{{ 'admin.studentIdManagedOpen' | t }}</a>
+    </div>
+
     <ui-skeleton *ngIf="loading && !loaded" variant="spinner"></ui-skeleton>
     <ui-error-state *ngIf="!loading && loadError" [message]="loadError" (retry)="reload()"></ui-error-state>
 
@@ -484,6 +489,9 @@ export class AdminStudentIdVerificationsListComponent implements OnInit, OnDestr
   pageSize = 20;
   loading = false;
   loaded = false;
+  /** Set when the server says student-ID review happens at UniAuth (AUTH_BACKEND=uniauth). */
+  managedAtUniauth = false;
+  reviewUrl = '';
   loadError = '';
 
   statusFilter = 'pending';
@@ -546,6 +554,9 @@ export class AdminStudentIdVerificationsListComponent implements OnInit, OnDestr
       next: (res) => {
         this.items = res.results || [];
         this.total = res.count || 0;
+        // Reviewing lives at UniAuth now: the list is empty here and the page points there.
+        this.managedAtUniauth = res.managed_by === 'uniauth';
+        this.reviewUrl = res.review_url ?? '';
         this.loading = false;
         this.loaded = true;
         // If the expanded item is no longer in items, collapse it

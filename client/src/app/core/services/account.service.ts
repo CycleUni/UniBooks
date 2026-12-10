@@ -534,17 +534,39 @@ export class AccountService {
     return this.http.delete<{ ok: boolean; status: string }>('/auth/verify/student-id');
   }
 
+  private compressStudentIdPhoto(file: File): Promise<File | Blob> {
+    return importOrReload(() => import('browser-image-compression')).then((m) =>
+      m.default(file, {
+        maxSizeMB: 1.5,
+        maxWidthOrHeight: 1600,
+        useWebWorker: true,
+        fileType: 'image/webp',
+      }),
+    );
+  }
+
+  /**
+   * Student ID verification when school verification lives at UniAuth: the photo goes up WITH the submission as one
+   * multipart request (the server forwards the bytes; nothing is stored in between). Same answer as submitStudentIdVerification.
+   */
+  submitStudentIdVerificationUpload(
+    file: File,
+    school: string,
+    studentNumber: string,
+  ): Observable<{ id: string; status: string; school: string; student_number: string }> {
+    return from(this.compressStudentIdPhoto(file)).pipe(
+      switchMap((compressed) => {
+        const body = new FormData();
+        body.append('school', school);
+        body.append('student_number', studentNumber);
+        body.append('image', compressed, 'student-id.webp');
+        return this.http.post<{ id: string; status: string; school: string; student_number: string }>('/auth/verify/student-id', body);
+      }),
+    );
+  }
+
   uploadStudentIdPhoto(file: File, school: string): Observable<{ url: string }> {
-    return from(
-      importOrReload(() => import('browser-image-compression')).then((m) =>
-        m.default(file, {
-          maxSizeMB: 1.5,
-          maxWidthOrHeight: 1600,
-          useWebWorker: true,
-          fileType: 'image/webp',
-        }),
-      ),
-    ).pipe(
+    return from(this.compressStudentIdPhoto(file)).pipe(
       switchMap((compressed) =>
         uploadImage(this.http, '/auth/verify/student-id/uploads', compressed, { school }),
       ),

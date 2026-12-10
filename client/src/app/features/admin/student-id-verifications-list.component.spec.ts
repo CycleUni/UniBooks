@@ -219,4 +219,18 @@ describe('AdminStudentIdVerificationsListComponent', () => {
     expect(toast.success).toHaveBeenCalledWith('common.save');
     expect(component.rejectingVerification).toBeNull();
   });
+
+  it('shows where the review moved when the server says UniAuth owns it, and lists nothing', () => {
+    expect(component.managedAtUniauth).toBe(false);
+    adminService.getStudentIdVerifications.mockReturnValue(
+      of({ count: 0, results: [], pending_count: 0, managed_by: 'uniauth', review_url: 'https://cycleuni.com/account' }),
+    );
+    component.reload();
+    fixture.detectChanges();
+    expect(component.managedAtUniauth).toBe(true);
+    expect(component.items).toEqual([]);
+    const link = fixture.nativeElement.querySelector('.admin-notice a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('https://cycleuni.com/account');
+    expect(fixture.nativeElement.querySelector('.admin-notice').textContent).toContain('admin.studentIdManagedNotice');
+  });
 });
