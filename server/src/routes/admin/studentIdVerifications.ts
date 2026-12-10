@@ -7,8 +7,24 @@ import { apiError, pagination, readJson } from '../../lib/http';
 import { writeAudit } from '../../services/admin/audit';
 import { assertInScope, scopeOf, scopeWhere } from '../../services/admin/scope';
 import { upsertStudentIdVerification } from '../../services/accounts/edu';
+import { uniauthEnabled } from '../../services/accounts/uniauth';
+import { UNIAUTH_ACCOUNT_URL } from '../../lib/uniauth';
 
 export const studentIdVerificationRoutes = new Hono<AppEnv>();
+
+/**
+ * Under AUTH_BACKEND=uniauth the requests, their images and the review are UniAuth's (its admin API,
+ * /admin/student-id-requests): there is one review, not two. The list answers empty with the pointer the admin screen shows;
+ * everything else is refused. Local mode is untouched.
+ */
+studentIdVerificationRoutes.use('*', async (c, next) => {
+  if (!uniauthEnabled(c.env)) return next();
+  if (c.req.method === 'GET' && c.req.path.endsWith('/student-id-verifications')) {
+    const page = pagination(c.req.url, { allowPageSize: true, maxPageSize: 100 });
+    return c.json({ ...page.wrap([], 0), pending_count: 0, managed_by: 'uniauth', review_url: UNIAUTH_ACCOUNT_URL });
+  }
+  return apiError(409, 'admin.errManagedAtUniauth');
+});
 
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'] as const;
 

@@ -110,25 +110,33 @@ export async function mergeAccounts(env: Env, from: string, to: string): Promise
   // Per-account state: deleted (sessions are revoked after the batch).
   for (const t of ['one_time_tokens', 'push_devices', 'passkeys']) run(`DELETE FROM ${t} WHERE user_id = ?1`);
 
-  // Rows keyed by (user, x): the target keeps its own row on a clash, the source's moves otherwise.
-  run('DELETE FROM user_schools WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM user_schools WHERE user_id = ?2)');
-  run('UPDATE user_schools SET user_id = ?2 WHERE user_id = ?1');
-  run(
-    `DELETE FROM region_verifications WHERE user_id = ?2 AND is_active = 0
-       AND region_code IN (SELECT region_code FROM region_verifications WHERE user_id = ?1 AND is_active = 1)`,
-  );
-  run(
-    'DELETE FROM region_verifications WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM region_verifications WHERE user_id = ?2)',
-  );
-  run('UPDATE region_verifications SET user_id = ?2 WHERE user_id = ?1');
-  run(
-    `UPDATE student_id_verifications SET status = 'cancelled', updated_at = ?3
-       WHERE user_id = ?1 AND status = 'pending'
-         AND region_code IN (SELECT region_code FROM student_id_verifications WHERE user_id = ?2 AND status = 'pending')`,
-    now,
-  );
-  run('UPDATE student_id_verifications SET user_id = ?2 WHERE user_id = ?1');
-  run('UPDATE student_id_verifications SET reviewed_by_id = ?2 WHERE reviewed_by_id = ?1');
+  if (env.AUTH_BACKEND === 'uniauth') {
+    // School data is UniAuth's and it moves it itself when the merge commits, then re-sends school.verified and
+    // school.declared for the surviving account (docs/06 §9), which refreshes that account's mirror here. Only the
+    // retired account's mirror rows go. Its legacy student-ID rows stay as they are (read-only).
+    run('DELETE FROM user_schools WHERE user_id = ?1');
+    run('DELETE FROM region_verifications WHERE user_id = ?1');
+  } else {
+    // Rows keyed by (user, x): the target keeps its own row on a clash, the source's moves otherwise.
+    run('DELETE FROM user_schools WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM user_schools WHERE user_id = ?2)');
+    run('UPDATE user_schools SET user_id = ?2 WHERE user_id = ?1');
+    run(
+      `DELETE FROM region_verifications WHERE user_id = ?2 AND is_active = 0
+         AND region_code IN (SELECT region_code FROM region_verifications WHERE user_id = ?1 AND is_active = 1)`,
+    );
+    run(
+      'DELETE FROM region_verifications WHERE user_id = ?1 AND region_code IN (SELECT region_code FROM region_verifications WHERE user_id = ?2)',
+    );
+    run('UPDATE region_verifications SET user_id = ?2 WHERE user_id = ?1');
+    run(
+      `UPDATE student_id_verifications SET status = 'cancelled', updated_at = ?3
+         WHERE user_id = ?1 AND status = 'pending'
+           AND region_code IN (SELECT region_code FROM student_id_verifications WHERE user_id = ?2 AND status = 'pending')`,
+      now,
+    );
+    run('UPDATE student_id_verifications SET user_id = ?2 WHERE user_id = ?1');
+    run('UPDATE student_id_verifications SET reviewed_by_id = ?2 WHERE reviewed_by_id = ?1');
+  }
   run(
     `DELETE FROM school_requests WHERE user_id = ?1 AND status = 'pending' AND EXISTS (
        SELECT 1 FROM school_requests o WHERE o.user_id = ?2 AND o.status = 'pending'

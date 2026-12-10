@@ -576,6 +576,8 @@ export const EXPIRY_REMINDER_LEAD_MS = 30 * 24 * 60 * 60 * 1000;
  * a renewal moves expires_at on, so the next cycle is due again by itself.
  */
 export async function runVerificationExpiryReminder(env: Env) {
+  // uniauth mode: UniAuth mails the reminder (30 days before expiry, once per expiry); the mirror must not trigger a second one.
+  if (env.AUTH_BACKEND === 'uniauth') return { reminded: 0, more_remain: false };
   const db = createDb(env.DB);
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
@@ -643,6 +645,8 @@ export async function runVerificationExpiryReminder(env: Env) {
 }
 
 export async function purgeExpiredStudentIdVerifications(env: Env): Promise<number> {
+  // uniauth mode: requests and their images are UniAuth's, which runs its own 30-day cancel and orphan sweep.
+  if (env.AUTH_BACKEND === 'uniauth') return 0;
   const db = createDb(env.DB);
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const expired = await db

@@ -10,6 +10,8 @@ import { getRegion, liveVerification } from '../../lib/region';
 import { requireAdmin } from '../../middleware/auth';
 import { verificationExpiry } from '../../services/accounts/edu';
 import { displayName } from '../../services/accounts/users';
+import { probeSchoolMirror } from '../../services/accounts/schoolData';
+import { uniauthEnabled } from '../../services/accounts/uniauth';
 import { writeAudit } from '../../services/admin/audit';
 import { localized, resolveLanguage } from '../../services/admin/i18n';
 import { adminSchoolFilterId } from '../../services/admin/schoolCodes';
@@ -130,6 +132,7 @@ export function userJson(u: User, verifications: VerificationRow[], lang: string
 }
 
 async function serializeOne(c: Context<AppEnv>, db: Database, u: User) {
+  await probeSchoolMirror(c.env, [u.id]);
   const [vs, managed] = await Promise.all([activeVerifications(db, [u.id], await scopeOf(c)), managedRegionsFor(db, [u.id])]);
   return userJson(u, vs.get(u.id) ?? [], await resolveLanguage(c), managed.get(u.id));
 }
@@ -197,6 +200,10 @@ userRoutes.get('/users', async (c) => {
     .orderBy(desc(users.createdAt), desc(users.id))
     .limit(page.limit)
     .offset(page.offset);
+  await probeSchoolMirror(
+    c.env,
+    rows.map((u) => u.id),
+  );
   const vs = await activeVerifications(
     db,
     rows.map((u) => u.id),
@@ -295,6 +302,7 @@ userRoutes.patch('/users/:id', async (c) => {
       // The account is global: a region manager may switch it only when every
       // region it is verified in is one they manage.
       if (scope !== null) {
+        await probeSchoolMirror(c.env, [instance.id]); // an authorization filter: not on a stale copy
         const regionsOf = (
           await db
             .select({ code: regionVerifications.regionCode })
@@ -307,6 +315,10 @@ userRoutes.patch('/users/:id', async (c) => {
       changes.is_active = value;
     }
   }
+
+  // Verification and the school it names are UniAuth's under uniauth mode, and there is no RPC for a staff-made one:
+  // changing them here would only write a copy that the next sync overwrites.
+  if (uniauthEnabled(c.env) && ('school' in data || 'verified' in data)) apiError(409, 'admin.errSchoolDataAtUniauth');
 
   const regionFor = (): string => {
     const code = typeof data.region === 'string' ? data.region.trim().toUpperCase() : '';
