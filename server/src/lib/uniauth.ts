@@ -110,9 +110,15 @@ export interface UniAuthRpc {
     clientIp?: string | undefined;
   }): Promise<UniAuthResult<UniAuthExchange>>;
   rebind(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
+  /** `locale` (≤16 chars, optional): the language of the mail; see UniAuth docs/02-rpc-api.md, language section. */
   register(input: Record<string, unknown>): Promise<UniAuthResult<{ status: 'pending' }>>;
   requestPasswordReset(input: Record<string, unknown>): Promise<UniAuthResult<{ status: 'pending' }>>;
-  changePassword(input: { userId: string; currentPassword: string; newPassword: string }): Promise<UniAuthResult<{ status: 'changed' }>>;
+  changePassword(input: {
+    userId: string;
+    currentPassword: string;
+    newPassword: string;
+    locale?: string | undefined;
+  }): Promise<UniAuthResult<{ status: 'changed' }>>;
   exchangeCode(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
   checkSession(input: { userId: string; tokenVersion?: number }): Promise<UniAuthResult<UniAuthSessionCheck>>;
   getProfiles(input: { userIds: string[] }): Promise<UniAuthResult<Record<string, unknown>>>;
@@ -141,6 +147,7 @@ export interface UniAuthRpc {
     response: unknown;
     origin: string;
     name?: string | undefined;
+    locale?: string | undefined;
   }): Promise<UniAuthResult<{ id: string; name: string }>>;
   renamePasskey(input: { userId: string; id: string; name: string }): Promise<UniAuthResult<{ id: string; name: string }>>;
   deletePasskey(input: { userId: string; id: string }): Promise<UniAuthResult<{ status: 'deleted' }>>;

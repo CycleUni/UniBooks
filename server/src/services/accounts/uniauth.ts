@@ -7,15 +7,32 @@
  *   - Bans stay here (accountDisabled on the row); UniAuth's own lock arrives as an error from the RPC.
  */
 import { eq } from 'drizzle-orm';
+import type { Context } from 'hono';
 import { createDb, users, type User } from '../../db';
-import type { Env } from '../../env';
+import type { AppEnv, Env } from '../../env';
 import { isUniqueViolation } from '../../lib/db';
 import { apiError } from '../../lib/http';
 import { nowIso } from '../../lib/time';
 import type { UniAuthResult, UniAuthUser } from '../../lib/uniauth';
+import { normalizeLanguage, requestedLanguage } from './i18n';
 import { getUser, getUserByEmail, nameColumns } from './users';
 
 export const uniauthEnabled = (env: Env): boolean => env.AUTH_BACKEND === 'uniauth';
+
+/**
+ * The language to pass as `locale` to the UniAuth RPCs that can send a mail (register, requestPasswordReset, changePassword,
+ * verifyPasskeyRegistration, startSchoolEmailVerification), as one of UniAuth's: 'zh-TW' | 'zh-HK' | 'en'.
+ * `undefined` when the request names no language (no ?lang=, no Accept-Language) or one UniAuth has no mail for: UniAuth
+ * then uses the account's stored locale, then 'en'.
+ */
+export function uniauthLocale(c: Context<AppEnv>): 'zh-TW' | 'zh-HK' | 'en' | undefined {
+  const requested = requestedLanguage(c);
+  if (!requested) return undefined;
+  // Not clamped to the region's languages: the mail goes to the person, in the language their app is showing.
+  const lang = normalizeLanguage(requested);
+  if (lang === 'zh-HK' || lang === 'zh-TW' || lang === 'en') return lang;
+  return undefined;
+}
 
 /** The data of a successful RPC, or the API error for its code. */
 export function unwrapAuth<T>(r: UniAuthResult<T>): T {

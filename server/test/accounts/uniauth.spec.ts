@@ -268,6 +268,58 @@ describe('AUTH_BACKEND=uniauth', () => {
     expect((await post('/api/v1/auth/password/reset/confirm', { token: 't', new_password: 'a-long-password' }, f.env)).status).toBe(404);
   });
 
+  it('the request language goes to UniAuth as locale on every RPC that can mail; absent or unknown -> none', async () => {
+    const f = fake({ ok: true, data: { status: 'pending' } });
+    const body = { email: 'lang@example.com', password: 'a-long-password', cf_turnstile_response: 'tok' };
+    await post('/api/v1/auth/register?lang=zh-TW', body, f.env);
+    await post('/api/v1/auth/register/resend', body, f.env, { 'Accept-Language': 'zh-Hant-HK,zh;q=0.8' });
+    await post('/api/v1/auth/password/reset/request', body, f.env, { 'Accept-Language': 'en-GB,en;q=0.9' });
+    await post('/api/v1/auth/register', body, f.env);
+    await post('/api/v1/auth/register?lang=ja', body, f.env);
+    await post('/api/v1/auth/register?lang=zh-CN', body, f.env);
+    const locales = f.sent.map((s) => (s.input as { locale?: string }).locale);
+    expect(locales).toEqual(['zh-TW', 'zh-HK', 'en', undefined, undefined, 'zh-TW']);
+  });
+
+  it('password change and passkey registration forward the language too', async () => {
+    await seedReference();
+    await createUser('lpw@example.com');
+    const { access } = await login('lpw@example.com');
+    const calls: { method: string; input: { locale?: string } }[] = [];
+    const rpc = (method: string, data: unknown) => (input: { locale?: string }) => {
+      calls.push({ method, input });
+      return Promise.resolve({ ok: true, data });
+    };
+    const e = {
+      ...env,
+      AUTH_BACKEND: 'uniauth',
+      AUTH: {
+        changePassword: rpc('changePassword', { status: 'changed' }),
+        verifyPasskeyRegistration: rpc('verifyPasskeyRegistration', { id: 'p', name: 'P' }),
+      } as unknown as UniAuthRpc,
+    } as typeof env;
+    const call = async (path: string, body: unknown, query: string, extra: Record<string, string> = {}) => {
+      const ctx = createExecutionContext();
+      const r = await app.request(
+        `http://x/api/v1/auth${path}${query}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}`, ...extra },
+          body: JSON.stringify(body),
+        },
+        e,
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      return r;
+    };
+    const pw = { old_password: 'old-pass-1', new_password: 'new-pass-2' };
+    const pk = { challenge_id: 'c', response: { id: 'x' } };
+    expect((await call('/password', pw, '?lang=zh-HK')).status).toBe(200);
+    expect((await call('/passkeys/register/verify', pk, '?lang=zh-TW', { Origin: 'http://x' })).status).toBe(201);
+    expect(calls.map((x) => x.input.locale)).toEqual(['zh-HK', 'zh-TW']);
+  });
+
   it('a registration UniAuth refuses passes its error through', async () => {
     const f = fake({ ok: false, code: 'common.errValidation', status: 400 });
     const res = await post('/api/v1/auth/register', { email: 'x@example.com', password: 'short', cf_turnstile_response: 'tok' }, f.env);

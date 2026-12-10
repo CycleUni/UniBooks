@@ -139,14 +139,23 @@ describe('school data through UniAuth', () => {
       const f = fakeAuth({
         startSchoolEmailVerification: vi.fn().mockResolvedValue(ok({ status: 'sent', eduEmail: 'a@ntu.edu.tw', schoolId: 'TW-NTU' })),
       });
-      const res = await req('/api/v1/auth/verify/request?region=TW', f.env, m.token, { body: { edu_email: ' A@NTU.edu.tw ' } });
+      const res = await req('/api/v1/auth/verify/request?region=TW&lang=zh-HK', f.env, m.token, { body: { edu_email: ' A@NTU.edu.tw ' } });
       expect(res.status).toBe(200);
       expect(((await res.json()) as any).code).toBe('acct.sentVerification');
       expect(f.auth.startSchoolEmailVerification).toHaveBeenCalledWith({
         userId: m.id,
         eduEmail: 'a@ntu.edu.tw',
-        locale: expect.any(String),
+        locale: 'zh-HK',
       });
+    });
+
+    it('/verify/request without any language sends none: UniAuth uses the stored one', async () => {
+      const m = await newMember('nolang@example.com');
+      const f = fakeAuth({
+        startSchoolEmailVerification: vi.fn().mockResolvedValue(ok({ status: 'sent', eduEmail: 'a@ntu.edu.tw', schoolId: 'TW-NTU' })),
+      });
+      await req('/api/v1/auth/verify/request?region=TW', f.env, m.token, { body: { edu_email: 'a@ntu.edu.tw' } });
+      expect((f.auth.startSchoolEmailVerification as any).mock.calls[0][0].locale).toBeUndefined();
     });
 
     it('UniAuth refusals pass through with their own status and code', async () => {
@@ -198,9 +207,12 @@ describe('school data through UniAuth', () => {
       const f = fakeAuth({
         startSchoolEmailVerification: vi.fn().mockResolvedValue(ok({ status: 'sent', eduEmail: 'r@ntu.edu.tw', schoolId: 'TW-NTU' })),
       });
-      const res = await req('/api/v1/auth/verify/renew?region=TW', f.env, m.token, { body: {} });
+      const res = await req('/api/v1/auth/verify/renew?region=TW', f.env, m.token, {
+        body: {},
+        headers: { 'Accept-Language': 'en-US,en;q=0.9' },
+      });
       expect(await res.json()).toMatchObject({ code: 'acct.sentVerification', edu_email: 'r@ntu.edu.tw' });
-      expect(f.auth.startSchoolEmailVerification).toHaveBeenCalledWith({ userId: m.id, regionCode: 'TW', locale: expect.any(String) });
+      expect(f.auth.startSchoolEmailVerification).toHaveBeenCalledWith({ userId: m.id, regionCode: 'TW', locale: 'en' });
     });
 
     it("the old confirmation route is gone: links open UniAuth's page", async () => {

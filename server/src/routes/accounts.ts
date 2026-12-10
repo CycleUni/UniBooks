@@ -68,7 +68,7 @@ import {
 } from '../services/accounts/passkeys';
 import { UUID_RE } from '../lib/uuid';
 import { nowIso } from '../lib/time';
-import { mirrorUser, uniauthEnabled, unwrapAuth } from '../services/accounts/uniauth';
+import { mirrorUser, uniauthEnabled, uniauthLocale, unwrapAuth } from '../services/accounts/uniauth';
 import {
   uniauthDeletePasskey,
   uniauthListPasskeys,
@@ -989,6 +989,7 @@ async function registerAtUniauth(c: C, body: Record<string, unknown>) {
       displayName: (names.join(' ') || email.split('@')[0] || 'UniBooks').slice(0, 50),
       turnstileToken: typeof challenge === 'string' ? challenge : undefined,
       clientIp: c.req.header('CF-Connecting-IP'),
+      locale: uniauthLocale(c),
     }),
   );
   return c.json({ code: 'auth.registerSuccess' }, 201);
@@ -1410,7 +1411,12 @@ accountRoutes.post('/password', authMiddleware(), rateLimit('password_change', R
     if (typeof oldPassword !== 'string' || typeof newPassword !== 'string' || !oldPassword || !newPassword) {
       apiError(400, 'common.errValidation');
     }
-    const r = await c.env.AUTH!.changePassword({ userId: user.id, currentPassword: oldPassword, newPassword });
+    const r = await c.env.AUTH!.changePassword({
+      userId: user.id,
+      currentPassword: oldPassword,
+      newPassword,
+      locale: uniauthLocale(c),
+    });
     if (!r.ok && r.code === 'auth.errInvalidCredentials') fieldErrors({ old_password: ['auth.errInvalidPassword'] });
     unwrapAuth(r);
     // Every other session ends; this device gets a fresh pair, as with the local password.
@@ -1460,6 +1466,7 @@ accountRoutes.post('/password/reset/request', rateLimit('password-reset-request'
         email: raw,
         turnstileToken: typeof challenge === 'string' ? challenge : undefined,
         clientIp: c.req.header('CF-Connecting-IP'),
+        locale: uniauthLocale(c),
       }),
     );
     return c.json({ code: 'acct.passwordResetSent' });

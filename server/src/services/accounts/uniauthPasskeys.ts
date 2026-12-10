@@ -9,7 +9,7 @@ import type { AppEnv } from '../../env';
 import { apiError, readJson } from '../../lib/http';
 import { siteOrigin } from '../../lib/origin';
 import { UNIAUTH_ACCOUNT_URL, UNIAUTH_PASSKEY_RP_ID } from '../../lib/uniauth';
-import { mirrorUser, unwrapAuth } from './uniauth';
+import { mirrorUser, uniauthLocale, unwrapAuth } from './uniauth';
 
 type C = Context<AppEnv>;
 
@@ -78,6 +78,7 @@ export async function uniauthVerifyPasskeyRegistration(c: C, userId: string) {
       response: body.response,
       origin: passkeyOrigin(c),
       name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined,
+      locale: uniauthLocale(c),
     }),
   );
   return c.json({ id: r.id, name: r.name }, 201);

@@ -17,9 +17,8 @@ import { MAX_IMAGE_BYTES, IMAGE_CONTENT_TYPES, sniffImage } from '../../lib/medi
 import { normalizeStudentNumber } from '../../lib/studentNumber';
 import { isPlainEmail, isValidEduEmail, resolveSchoolFromEmail } from './edu';
 import { authSchoolId, localSchoolId, refreshSchoolMirror, syncSchoolMirror } from './schoolData';
-import { unwrapAuth } from './uniauth';
+import { uniauthLocale, unwrapAuth } from './uniauth';
 import { activeRegions, getRegion } from '../../lib/region';
-import { resolveLanguage } from './i18n';
 import type { UniAuthSchoolStatus, UniAuthStudentIdRequestView } from '../../lib/uniauth';
 
 type C = Context<AppEnv>;
@@ -53,11 +52,6 @@ export const UNIAUTH_SCHOOL_ERRORS = [
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 const userIdOf = (c: C): string => c.get('user')!.id;
 
-/** The language UniAuth writes the e-mail in. */
-async function mailLocale(c: C): Promise<string> {
-  return resolveLanguage(c).catch(() => 'en');
-}
-
 /** After a call that changed their status: write it through, so the next read of the mirror is current. */
 const writeThrough = (c: C) =>
   refreshSchoolMirror(c.env, userIdOf(c)).catch((e) =>
@@ -66,7 +60,7 @@ const writeThrough = (c: C) =>
 
 /** What every start-of-verification answers: the link was sent, or the address was the confirmed sign-in address and is verified. */
 async function startAnswer(c: C, input: { eduEmail?: string; regionCode?: string }) {
-  const r = unwrapAuth(await c.env.AUTH!.startSchoolEmailVerification({ userId: userIdOf(c), ...input, locale: await mailLocale(c) }));
+  const r = unwrapAuth(await c.env.AUTH!.startSchoolEmailVerification({ userId: userIdOf(c), ...input, locale: uniauthLocale(c) }));
   if (r.status === 'verified') {
     await writeThrough(c);
     return c.json({ code: 'acct.verifySuccess', edu_email: r.eduEmail });
