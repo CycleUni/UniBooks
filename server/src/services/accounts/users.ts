@@ -34,6 +34,7 @@ import { markAllDeletedFor } from '../messaging/conversations';
 import { deleteListingPhotos } from '../listings/photos';
 import { parsePhotos } from '../../lib/json';
 import { siteOrigin } from '../../lib/origin';
+import { refreshSchoolMirrorSoft } from './schoolData';
 
 /** "First Last" when either part is Latin, else "LastFirst". */
 export function displayName(firstName: string | null | undefined, lastName: string | null | undefined): string {
@@ -194,6 +195,15 @@ export async function managedRegionsOf(env: Env, userId: string): Promise<string
 
 /** The signed-in user's own view of their account. */
 export async function serializeUser(c: Context<AppEnv>, user: User): Promise<Record<string, unknown>> {
+  // uniauth mode: their own status is read at UniAuth, not from a cache (an e-mail confirmed on UniAuth's page shows at once).
+  if (c.env.AUTH_BACKEND === 'uniauth') {
+    await refreshSchoolMirrorSoft(c.env, user.id, 3000);
+    // The refresh may have stamped school_prompted_at on the row this request already loaded.
+    const row = await c.env.DB.prepare('SELECT school_prompted_at AS at FROM users WHERE id = ?')
+      .bind(user.id)
+      .first<{ at: string | null }>();
+    if (row) user = { ...user, schoolPromptedAt: row.at };
+  }
   const isStaff = isStaffRole(user.role);
   const langP = resolveLanguage(c);
   const [region, lang, verifications, declared, lapsed, reputation, managedRegions, active, organizations, staffedDrives] =

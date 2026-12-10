@@ -4,6 +4,7 @@ import { and, eq, gt, isNull, or } from 'drizzle-orm';
 import type { AppEnv } from '../env';
 import { createDb, regions, regionVerifications, type Region } from '../db';
 import { apiError } from './http';
+import { probeSchoolMirror } from '../services/accounts/schoolData';
 
 /**
  * Region resolution:
@@ -87,6 +88,7 @@ export function liveVerification() {
 
 /** Whether the user holds an active, unexpired verification in `regionCode`. */
 export async function isVerifiedIn(env: AppEnv['Bindings'], userId: string, regionCode: string): Promise<boolean> {
+  await probeSchoolMirror(env, [userId]); // uniauth mode: the facts are UniAuth's; no-op otherwise
   const [row] = await createDb(env.DB)
     .select({ id: regionVerifications.id })
     .from(regionVerifications)
@@ -125,6 +127,7 @@ export async function assertMayTrade(c: Context<AppEnv>, regionCode: string): Pr
   if (!userId) apiError(401, 'auth.errNotLoggedIn');
   const code = regionCode.toUpperCase();
   const now = new Date().toISOString();
+  await probeSchoolMirror(c.env, [userId]); // uniauth mode: UniAuth says whether they are verified; the policy below stays here
 
   const row = await c.env.DB.prepare(
     `SELECT

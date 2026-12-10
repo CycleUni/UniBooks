@@ -1,4 +1,5 @@
 import type { Env } from '../../env';
+import { probeSchoolMirror } from '../accounts/schoolData';
 
 /**
  * User fields the messaging module reads about *other* people (names,
@@ -98,6 +99,7 @@ export async function schoolInfosIn(env: Env, userIds: readonly string[], region
   const out = new Map<string, UserSchoolInfo>();
   if (!unique.length) return out;
   const now = new Date().toISOString();
+  await probeSchoolMirror(env, unique); // uniauth mode: batch-check the mirror against UniAuth (no-op otherwise)
   const { results } = await env.DB.prepare(
     `SELECT
        u.value AS user_id,

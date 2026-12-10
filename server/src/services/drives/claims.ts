@@ -28,6 +28,7 @@ import {
 import { inList } from '../../lib/sql';
 import { apiError } from '../../lib/http';
 import { coverUrlFor } from '../catalog/covers';
+import { authIdOfSchool } from '../accounts/schoolData';
 import { organizationRef, schoolsOf } from '../orgs/organizations';
 import { today } from '../orgs/roster';
 import { runsDrives } from './access';
@@ -57,6 +58,19 @@ export async function publicDrive(env: Env, id: string): Promise<{ drive: BookDr
 
 /** The student number staff approved for this account at `schoolId`, newest first; '' when none. */
 export async function approvedStudentNumber(env: Env, userId: string, regionCode: string, schoolId: number): Promise<string> {
+  if (env.AUTH_BACKEND === 'uniauth' && env.AUTH) {
+    // Student numbers are UniAuth's (the mirror holds none of the requests): read them, uncached, for this one account.
+    const status = await env.AUTH.getSchoolStatus({ userId, regionCode });
+    if (!status.ok) return '';
+    const auth = await authIdOfSchool(env, schoolId);
+    if (!auth) return '';
+    const region = regionCode.toUpperCase();
+    const same = (r: { regionCode: string; schoolId: string }) =>
+      r.regionCode.toUpperCase() === region && r.schoolId.toUpperCase() === auth;
+    const approved = status.data.studentIdRequests.find((r) => r.status === 'approved' && same(r));
+    const verified = status.data.verifications.find((v) => v.active && v.method === 'student_id' && v.studentNumber && same(v));
+    return approved?.studentNumber ?? verified?.studentNumber ?? '';
+  }
   const [row] = await createDb(env.DB)
     .select({ number: studentIdVerifications.studentNumber })
     .from(studentIdVerifications)

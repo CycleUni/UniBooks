@@ -15,6 +15,7 @@ import {
   userSchools,
 } from '../../db';
 import { displayName } from '../accounts/users';
+import { probeSchoolMirror } from '../accounts/schoolData';
 import { coverUrlFor } from '../catalog/covers';
 import { parsePhotos } from '../../lib/json';
 
@@ -285,7 +286,7 @@ export async function listOrders(
 ): Promise<{ rows: SerializedOrder[]; count: number }> {
   const where = baseWhere(viewerId, regionCode, { q: opts.q });
   const db = createDb(env.DB);
-  const [rows, [{ n }]] = await Promise.all([
+  const [firstRows, [{ n }]] = await Promise.all([
     runSelect(env, viewerId, where, opts.limit, opts.offset),
     db
       .select({ n: sql<number>`count(*)` })
@@ -294,6 +295,16 @@ export async function listOrders(
       .leftJoin(books, eq(books.id, listings.bookId))
       .where(where),
   ]);
+  let rows = firstRows;
+  // uniauth mode: the other parties' schools come from the mirror; check it against UniAuth, and read again if it moved
+  if (
+    await probeSchoolMirror(
+      env,
+      rows.flatMap((r) => [r.order.buyerId, r.order.sellerId]),
+    )
+  ) {
+    rows = await runSelect(env, viewerId, where, opts.limit, opts.offset);
+  }
   const orderIds = rows.map((r) => r.order.id);
   const itemsMap = await fetchItemsForOrders(env, orderIds);
   return { rows: rows.map((r) => serializeOrder(r, opts.lang, itemsMap.get(r.order.id) ?? [])), count: Number(n) };
@@ -307,7 +318,10 @@ export async function getOrderFor(
   id: string,
   lang: string | null,
 ): Promise<SerializedOrder | null> {
-  const [row] = await runSelect(env, viewerId, baseWhere(viewerId, regionCode, { id }), 1, 0);
+  const where = baseWhere(viewerId, regionCode, { id });
+  let [row] = await runSelect(env, viewerId, where, 1, 0);
+  if (!row) return null;
+  if (await probeSchoolMirror(env, [row.order.buyerId, row.order.sellerId])) [row] = await runSelect(env, viewerId, where, 1, 0);
   if (!row) return null;
   const itemsMap = await fetchItemsForOrders(env, [id]);
   return serializeOrder(row, lang, itemsMap.get(id) ?? []);

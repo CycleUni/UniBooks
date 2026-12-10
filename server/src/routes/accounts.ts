@@ -82,6 +82,19 @@ import {
 import { isUniqueViolation } from '../lib/db';
 import { issueMemberToken, verifyMemberToken } from '../lib/member-token';
 import { normalizeStudentNumber } from '../lib/studentNumber';
+import { probeSchoolMirror } from '../services/accounts/schoolData';
+import { UNIAUTH_ACCOUNT_URL } from '../lib/uniauth';
+import {
+  uniauthCancelStudentId,
+  uniauthDeclareSchool,
+  uniauthStudentIdStatus,
+  uniauthSubmitStudentId,
+  uniauthUnbind,
+  uniauthVerifyAuto,
+  uniauthVerifyGoogle,
+  uniauthVerifyRenew,
+  uniauthVerifyRequest,
+} from '../services/accounts/uniauthSchool';
 
 /**
  * /api/v1/auth/*
@@ -383,6 +396,7 @@ accountRoutes.post('/verify-registration', rateLimit('activate', RATES.login), a
 });
 
 accountRoutes.post('/verify/request', authMiddleware(), rateLimit('verify-request', RATES.verifyRequest), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthVerifyRequest(c);
   const body = await readJson(c.req);
   const raw = body.edu_email;
   if (!raw || typeof raw !== 'string') apiError(400, 'acct.errEduEmail');
@@ -400,6 +414,8 @@ accountRoutes.post('/verify/request', authMiddleware(), rateLimit('verify-reques
 });
 
 accountRoutes.post('/verify', async (c) => {
+  // Campus-address links come from UniAuth and open its own page (/account/verify-school-email).
+  if (uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
   const { token, id } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   const record = await ott.read(c.env, ott.EDU_VERIFY, token, id);
@@ -441,6 +457,7 @@ accountRoutes.post('/verify', async (c) => {
 });
 
 accountRoutes.post('/verify/auto', authMiddleware(), rateLimit('verify-request', RATES.verifyRequest), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthVerifyAuto(c);
   const user = await currentUser(c);
   const email = user.email.trim().toLowerCase();
   if (!(await isValidEduEmail(c.env, email))) apiError(400, 'acct.errEduEmail');
@@ -461,6 +478,7 @@ accountRoutes.post('/verify/auto', authMiddleware(), rateLimit('verify-request',
  * address is proven already and renews at once; any other gets a fresh link.
  */
 accountRoutes.post('/verify/renew', authMiddleware(), rateLimit('verify-request', RATES.verifyRequest), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthVerifyRenew(c);
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const user = await currentUser(c);
@@ -509,6 +527,7 @@ accountRoutes.post('/verify/google/options', authMiddleware(), issueGoogleVerify
  * users.google_id, users.email, or setting a new session.
  */
 accountRoutes.post('/verify/google', authMiddleware(), rateLimit('verify-request', RATES.verifyRequest), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthVerifyGoogle(c);
   const user = await currentUser(c);
   const { credential } = await readJson(c.req);
   if (!credential || typeof credential !== 'string') apiError(400, 'auth.errMissingCredential');
@@ -594,6 +613,7 @@ accountRoutes.post('/verify/google', authMiddleware(), rateLimit('verify-request
 });
 
 accountRoutes.post('/verify/unbind', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthUnbind(c);
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const res = await createDb(c.env.DB)
@@ -614,6 +634,8 @@ accountRoutes.post('/verify/unbind', authMiddleware(), async (c) => {
 // ------------------------------------------------ student ID verification --
 
 accountRoutes.post('/verify/student-id/uploads', authMiddleware(), rateLimit('student-id-upload', RATES.studentIdUpload), async (c) => {
+  // Under uniauth mode the picture goes up with the submission (multipart, POST /verify/student-id): no temporary copy here.
+  if (uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const user = c.get('user')!;
@@ -666,17 +688,20 @@ accountRoutes.post('/verify/student-id/uploads', authMiddleware(), rateLimit('st
   );
 });
 
-accountRoutes.put('/verify/student-id/uploads/file', (c) =>
-  storeUpload(c, {
+accountRoutes.put('/verify/student-id/uploads/file', (c) => {
+  if (uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  return storeUpload(c, {
     action: 'student_id',
     keyPrefix: (userId) => `tmp/student-ids/${userId}/`,
     bucket: c.env.R2_PRIVATE,
     cacheControl: 'private, no-store',
     photoUrl: (key) => key,
-  }),
-);
+  });
+});
 
 accountRoutes.post('/verify/student-id', authMiddleware(), rateLimit('student-id-verify', RATES.studentIdVerify), async (c) => {
+  // uniauth mode: multipart upload forwarded to UniAuth in one call (the policy checks run first, in there).
+  if (uniauthEnabled(c.env)) return uniauthSubmitStudentId(c);
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const user = c.get('user')!;
@@ -777,6 +802,7 @@ accountRoutes.post('/verify/student-id', authMiddleware(), rateLimit('student-id
 });
 
 accountRoutes.get('/verify/student-id', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthStudentIdStatus(c);
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const user = c.get('user')!;
@@ -818,6 +844,7 @@ accountRoutes.get('/verify/student-id', authMiddleware(), async (c) => {
 });
 
 accountRoutes.delete('/verify/student-id', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthCancelStudentId(c);
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
   const user = c.get('user')!;
@@ -1245,6 +1272,8 @@ accountRoutes.get('/config', (c) => {
     fcm: complete ? web : null,
     // Where passkeys live: UniAuth (RP ID cycleuni.com, reached through Related Origin Requests), or here.
     passkeys: uniauthEnabled(c.env) ? uniauthPasskeyConfig : { provider: 'local' },
+    // Where school verification lives: at UniAuth (e-mail confirmed on its page, student ID sent as one multipart request), or here.
+    school_verification: uniauthEnabled(c.env) ? { provider: 'uniauth', manage_url: UNIAUTH_ACCOUNT_URL } : { provider: 'local' },
   });
 });
 
@@ -1911,6 +1940,7 @@ accountRoutes.put('/me/site-region', authMiddleware(), async (c) => {
 });
 
 accountRoutes.put('/me/school', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthDeclareSchool(c);
   const body = await readJson(c.req);
   const userId = c.get('user')!.id;
   const { region, school, skip } = body;
@@ -2006,6 +2036,7 @@ accountRoutes.get('/member-token', authMiddleware(), platformRateLimit('member_t
 async function memberForStaff(c: C, userId: string) {
   const member = await getUser(c.env, userId);
   if (!member || accountDisabled(member)) apiError(404, 'auth.errMemberNotFound');
+  await probeSchoolMirror(c.env, [member.id]);
   const verifications = await verificationsOf(c.env, member.id);
   const at = member.email.indexOf('@');
   return {

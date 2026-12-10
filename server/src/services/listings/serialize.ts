@@ -12,6 +12,7 @@ import { liveVerification } from '../../lib/region';
 import { cleanPublisher } from '../catalog/common';
 import { coverUrlFor } from '../catalog/covers';
 import { displayName, publicAvatarUrl } from '../accounts/users';
+import { probeSchoolMirror } from '../accounts/schoolData';
 import { categorySlugsById, localizedSchoolName } from './places';
 
 type Row = Record<string, unknown>;
@@ -89,6 +90,8 @@ export async function serializeListings(
   const categoryIds = [...new Set(rows.map((r) => r.categoryId).filter((x): x is number => x !== null))];
   const bookIds = [...new Set(rows.map((r) => r.bookId))].filter((id) => !bookById?.has(id));
 
+  // uniauth mode: the sellers' verification is UniAuth's; one batch read keeps the rows below current (no-op otherwise)
+  await probeSchoolMirror(env, sellerIds);
   const [sellerRows, schoolRows, bookRows, slugs, stats, verifiedPairs] = await Promise.all([
     db
       .select({
