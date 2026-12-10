@@ -45,6 +45,51 @@ export interface UniAuthPasskey {
   lastUsedAt: string | null;
 }
 
+export type UniAuthSchoolMethod = 'email' | 'google' | 'staff' | 'student_id';
+
+/** One verification as the person sees it (UniAuth docs/02-rpc-api.md §3.6). Times are epoch milliseconds, school ids UniAuth ids (TW-NTU). */
+export interface UniAuthVerificationView {
+  id: string;
+  regionCode: string;
+  schoolId: string;
+  method: UniAuthSchoolMethod;
+  eduEmail: string | null;
+  studentNumber: string | null;
+  verifiedAt: number;
+  lastReverifiedAt: number | null;
+  expiresAt: number | null;
+  /** Not unbound or revoked. Past `expiresAt` it is still active but no longer live: expiry sends no event. */
+  active: boolean;
+  live: boolean;
+}
+
+export interface UniAuthStudentIdRequestView {
+  id: string;
+  regionCode: string;
+  schoolId: string;
+  studentNumber: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  rejectReason: string;
+  createdAt: number;
+  updatedAt: number;
+  reviewedAt: number | null;
+}
+
+export interface UniAuthSchoolStatus {
+  userId: string;
+  promptedAt: number | null;
+  declared: { regionCode: string; schoolId: string; updatedAt: number }[];
+  verifications: UniAuthVerificationView[];
+  /** The latest request of each region. */
+  studentIdRequests: UniAuthStudentIdRequestView[];
+}
+
+/** What other people's pages may know: only live verifications, no address or number. */
+export interface UniAuthSchoolBrief {
+  declared: { regionCode: string; schoolId: string }[];
+  verifications: { regionCode: string; schoolId: string; method: UniAuthSchoolMethod; expiresAt: number | null }[];
+}
+
 /** Where UniAuth keeps the passkeys: the RP ID of every credential, and the hosted page to manage them without Related Origin Requests. */
 export const UNIAUTH_PASSKEY_RP_ID = 'cycleuni.com';
 export const UNIAUTH_ACCOUNT_URL = 'https://cycleuni.com/account';
@@ -100,6 +145,50 @@ export interface UniAuthRpc {
   renamePasskey(input: { userId: string; id: string; name: string }): Promise<UniAuthResult<{ id: string; name: string }>>;
   deletePasskey(input: { userId: string; id: string }): Promise<UniAuthResult<{ status: 'deleted' }>>;
   resolveUsername(input: { username: string }): Promise<UniAuthResult<{ userId: string } | null>>;
+  // School verification (UniAuth docs/06-school-verification.md): e-mail, student ID and declared school live there.
+  getSchoolStatus(input: { userId: string; regionCode?: string | undefined }): Promise<UniAuthResult<UniAuthSchoolStatus>>;
+  /** At most 200 ids. Users without any data are absent from the answer. */
+  getSchoolStatuses(input: {
+    userIds: string[];
+    regionCode?: string | undefined;
+  }): Promise<UniAuthResult<Record<string, UniAuthSchoolBrief>>>;
+  declareSchool(input: {
+    userId: string;
+    regionCode: string;
+    schoolId: string | null;
+    skip?: boolean | undefined;
+  }): Promise<UniAuthResult<{ declared: { regionCode: string; schoolId: string } | null; promptedAt: number | null }>>;
+  startSchoolEmailVerification(input: {
+    userId: string;
+    eduEmail?: string | undefined;
+    regionCode?: string | undefined;
+    locale?: string | undefined;
+  }): Promise<
+    UniAuthResult<
+      | { status: 'sent'; eduEmail: string; schoolId: string }
+      | { status: 'verified'; eduEmail: string; schoolId: string; verification: UniAuthVerificationView }
+    >
+  >;
+  confirmSchoolEmail(input: {
+    id: string;
+    token: string;
+  }): Promise<
+    UniAuthResult<{ status: 'verified' | 'already'; userId: string; regionCode: string; schoolId: string; expiresAt: number | null }>
+  >;
+  verifySchoolEmailWithGoogle(input: {
+    userId: string;
+    credential: string;
+    nonce?: string | undefined;
+  }): Promise<UniAuthResult<UniAuthVerificationView>>;
+  unbindSchoolVerification(input: { userId: string; regionCode: string }): Promise<UniAuthResult<{ status: 'unbound' }>>;
+  submitStudentIdVerification(input: {
+    userId: string;
+    schoolId: string;
+    studentNumber: string;
+    contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+    image: Uint8Array | ArrayBuffer;
+  }): Promise<UniAuthResult<UniAuthStudentIdRequestView>>;
+  cancelStudentIdVerification(input: { userId: string; regionCode: string }): Promise<UniAuthResult<{ status: 'cancelled' }>>;
 }
 
 /** What UniAuth puts on this product's event queue (UniAuth docs/02-rpc-api.md §5). At-least-once: de-duplicate by eventId. */
@@ -108,5 +197,25 @@ export type UniAuthEvent =
   | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
   | { type: 'account.locked'; userId: string }
   | { type: 'school.changed'; version: number }
-  | { type: 'consent.changed'; document: string; version: string };
+  | { type: 'consent.changed'; document: string; version: string }
+  // School verification (UniAuth docs/06 §8). Only a signal: re-read getSchoolStatus, never apply it as a delta.
+  | {
+      type: 'school.verified';
+      userId: string;
+      regionCode: string;
+      schoolId: string;
+      method: UniAuthSchoolMethod;
+      verifiedAt: number;
+      expiresAt: number | null;
+    }
+  | { type: 'school.verification_revoked'; userId: string; regionCode: string; schoolId: string; reason: 'unbound' | 'admin' }
+  | { type: 'school.declared'; userId: string; regionCode: string; schoolId: string | null }
+  | {
+      type: 'school.student_id_decided';
+      userId: string;
+      regionCode: string;
+      requestId: string;
+      status: 'approved' | 'rejected';
+      rejectReason?: string;
+    };
 export type UniAuthEventMessage = UniAuthEvent & { eventId: string; at: number };
