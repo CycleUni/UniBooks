@@ -1,9 +1,11 @@
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type { Context } from 'hono';
 import { and, asc, count, desc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AppEnv } from '../../env';
 import { invalidates } from '../../lib/cache';
+import { invalidateSchoolIds } from '../../services/accounts/schoolData';
+import { uniauthEnabled } from '../../services/accounts/uniauth';
 import { cities, createDb, organizations, regionVerifications, schoolRequests, schools, users, type Database, type School } from '../../db';
 import { apiError, fieldErrors, describeIssues, pagination, readJson, validate } from '../../lib/http';
 import { LIMITS } from '../../lib/limits';
@@ -303,6 +305,17 @@ async function cityIn(db: Database, regionCode: string, cityCode: string): Promi
   return row ? row.id : null;
 }
 
+/**
+ * UniAuth's school id is `<REGION>-<CODE>` of a school row (services/accounts/schoolData.ts), so a school write drops this
+ * isolate's id map (other isolates catch up within a minute). Scoped to the school paths: this app is mounted at '/'.
+ */
+const afterSchoolWrite: MiddlewareHandler<AppEnv> = async (c, next) => {
+  await next();
+  if (c.req.method !== 'GET' && c.res.status < 400) invalidateSchoolIds();
+};
+schoolRoutes.use('/schools', afterSchoolWrite);
+schoolRoutes.use('/schools/*', afterSchoolWrite);
+
 schoolRoutes.post('/schools', invalidates('ref'), async (c) => {
   const body = validate(schoolCreate, await readJson(c.req), INVALID);
   const db = createDb(c.env.DB);
@@ -449,6 +462,7 @@ schoolRoutes.post('/schools/bulk', invalidates('ref'), async (c) => {
   const forbidden: { index: number }[] = [];
   const badCodes: string[] = [];
   const clashing: string[] = [];
+  const idLocked: string[] = [];
   const badCities: string[] = [];
 
   for (const { index, item, data } of parsed) {
@@ -538,6 +552,11 @@ schoolRoutes.post('/schools/bulk', invalidates('ref'), async (c) => {
     } else if (!existing) {
       code = dedupeCode(deriveCode(domain), new Set([...taken, ...reserved]));
     }
+    // Under uniauth the school's code is part of the id its verifications are filed under at UniAuth.
+    if (uniauthEnabled(c.env) && existing && code !== null && existing.code !== code) {
+      idLocked.push(domain);
+      continue;
+    }
     if (code !== null) {
       if (existing && existing.code !== code) {
         taken.delete(existing.code);
@@ -572,6 +591,7 @@ schoolRoutes.post('/schools/bulk', invalidates('ref'), async (c) => {
   if (badCities.length) apiError(400, 'admin.errSchoolCityUnknown', { domains: badCities });
   if (badCodes.length) apiError(400, 'admin.errSchoolCodeInvalid', { domains: badCodes });
   if (clashing.length) apiError(400, 'admin.errSchoolCodeTaken', { domains: clashing });
+  if (idLocked.length) apiError(409, 'admin.errSchoolIdAtUniauth', { domains: idLocked });
 
   const newItems: unknown[] = [];
   const modified: unknown[] = [];
@@ -729,6 +749,13 @@ schoolRoutes.patch('/schools/:id', invalidates('ref'), async (c) => {
   assertInScope(await scopeOf(c), region);
   if (body.region !== undefined && !(await regionExists(db, body.region))) fieldErrors({ region: [INVALID] });
 
+  // Under uniauth, UniAuth files verifications under `<REGION>-<CODE>`: moving or renaming a school would orphan them.
+  if (
+    uniauthEnabled(c.env) &&
+    ((body.code !== undefined && normalizeCode(body.code) !== instance.code) || region !== instance.regionCode)
+  ) {
+    apiError(409, 'admin.errSchoolIdAtUniauth');
+  }
   const set: Partial<School> = {};
   if (body.code !== undefined) {
     const code = normalizeCode(body.code);

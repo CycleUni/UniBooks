@@ -1875,6 +1875,7 @@ export const zhTW: Record<string, string> = {
   'auth.errEmailUnverified': '這個電子郵件地址尚未驗證。',
   'acct.sentVerificationUniauth': '驗證信已寄出。信中的連結會開啟 CycleUni 帳號頁面完成確認，完成後回到這裡，頁面會自動更新。',
   'admin.errManagedAtUniauth': '學生證申請已改在 CycleUni 帳號後台審核，這裡不處理。',
+  'admin.errSchoolIdAtUniauth': '學校的代碼與地區是它在 CycleUni 帳號裡的識別碼的一部分，驗證資料在那裡保管時無法變更。',
   'admin.errSchoolDataAtUniauth': '驗證狀態與其對應的學校由 CycleUni 帳號管理，無法在此變更。',
   'admin.studentIdManagedNotice': '學生證申請現在由 CycleUni 帳號後台（UniAuth）審核，這份清單在此會保持空白，確保只有一套審核。',
   'admin.studentIdManagedOpen': '開啟 CycleUni 帳號',

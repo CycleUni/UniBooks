@@ -49,6 +49,8 @@ import { parseApiError } from '../../core/api-error.util';
 
 const RENEW_WINDOW_DAYS = 60;
 const SCHOOL_NOT_SUPPORTED = 'acct.errSchoolNotSupported';
+/** The same refusal as UniAuth words it (AUTH_BACKEND=uniauth): the address belongs to no supported school. */
+const isSchoolNotSupported = (code: unknown) => code === SCHOOL_NOT_SUPPORTED || code === 'school.errNotSupported';
 
 @Component({
   selector: 'app-account-verification',
@@ -291,7 +293,7 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
 
   get schoolNotSupported(): boolean {
     return (
-      !this.clientVerifyMsg && this.lastVerifyError?.error?.error?.code === SCHOOL_NOT_SUPPORTED
+      !this.clientVerifyMsg && isSchoolNotSupported(this.lastVerifyError?.error?.error?.code)
     );
   }
 
@@ -817,7 +819,7 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
         this.autoVerifyIsError = true;
         const code = err.error?.error?.code;
         this.autoVerifyMessage = code ? this.i18n.t(code) : this.i18n.t('acct.verifyFailed');
-        this.autoVerifySchoolNotSupported = code === SCHOOL_NOT_SUPPORTED;
+        this.autoVerifySchoolNotSupported = isSchoolNotSupported(code);
         this.cdr.markForCheck();
       },
     });
@@ -1007,10 +1009,11 @@ export class VerificationComponent implements OnInit, AfterViewInit, OnDestroy {
     } catch (err: any) {
       this.isVerifyingGoogle = false;
       const code = err?.error?.error?.code;
-      if (code === 'acct.errNotCampusGoogle') {
-        this.googleError = this.i18n.t('acct.errNotCampusGoogle');
+      if (code === 'acct.errNotCampusGoogle' || code === 'school.errGoogleDomain') {
+        this.googleError = this.i18n.t(code);
       } else if (
         code === 'auth.errInvalidToken' ||
+        code === 'auth.errIdTokenInvalid' ||
         code === 'auth.errGoogleTokenExpired' ||
         code === 'acct.errGoogleTokenExpired'
       ) {

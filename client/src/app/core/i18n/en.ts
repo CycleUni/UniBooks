@@ -1879,6 +1879,7 @@ export const en: Record<string, string> = {
   'auth.errEmailUnverified': 'This email address is not verified.',
   'acct.sentVerificationUniauth': 'Verification email sent. Its link opens a CycleUni Account page that confirms it; come back here afterwards and this page updates.',
   'admin.errManagedAtUniauth': 'Student ID requests are reviewed in the CycleUni Account admin, not here.',
+  'admin.errSchoolIdAtUniauth': 'A school\'s code and region are part of its id at the CycleUni Account and cannot be changed while verifications are kept there.',
   'admin.errSchoolDataAtUniauth': 'Verification and the school it names are managed in the CycleUni Account and cannot be changed here.',
   'admin.studentIdManagedNotice': 'Student ID requests are now reviewed in the CycleUni Account admin (UniAuth). This list stays empty here, so there is only one review.',
   'admin.studentIdManagedOpen': 'Open the CycleUni Account',

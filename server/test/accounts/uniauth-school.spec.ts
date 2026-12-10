@@ -708,6 +708,27 @@ describe('school data through UniAuth', () => {
       expect(((await patch.json()) as any).error.code).toBe('admin.errSchoolDataAtUniauth');
     });
 
+    it('the student-ID notice middleware does not leak onto admin routes mounted after it', async () => {
+      await createUser('adm2@example.com', { role: 'admin' });
+      const { access } = await login('adm2@example.com');
+      const f = fakeAuth();
+      expect((await req('/api/v1/admin/schools', f.env, access)).status).toBe(200);
+      expect((await req('/api/v1/admin/organizations', f.env, access)).status).toBe(200);
+    });
+
+    it('a school code or region cannot change while UniAuth files verifications under it; other edits still work', async () => {
+      await createUser('adm3@example.com', { role: 'admin' });
+      const { access } = await login('adm3@example.com');
+      const f = fakeAuth();
+      const code = await req('/api/v1/admin/schools/1', f.env, access, { method: 'PATCH', body: { code: 'NEWCODE' } });
+      expect(code.status).toBe(409);
+      expect(((await code.json()) as any).error.code).toBe('admin.errSchoolIdAtUniauth');
+      const move = await req('/api/v1/admin/schools/1', f.env, access, { method: 'PATCH', body: { region: 'HK' } });
+      expect(move.status).toBe(409);
+      const policy = await req('/api/v1/admin/schools/1', f.env, access, { method: 'PATCH', body: { requires_verification: true } });
+      expect(policy.status).toBe(200);
+    });
+
     it('the expiry reminder and the student-ID cleanup do not run (UniAuth does them)', async () => {
       const f = fakeAuth();
       expect(await runVerificationExpiryReminder(f.env)).toEqual({ reminded: 0, more_remain: false });

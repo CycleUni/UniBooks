@@ -1,5 +1,5 @@
 import { isUniqueViolation } from '../../lib/db';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { and, desc, eq, ne, sql, count, type SQL } from 'drizzle-orm';
 import type { AppEnv } from '../../env';
 import { createDb, schools, studentIdVerifications, userSchools, users } from '../../db';
@@ -17,14 +17,17 @@ export const studentIdVerificationRoutes = new Hono<AppEnv>();
  * /admin/student-id-requests): there is one review, not two. The list answers empty with the pointer the admin screen shows;
  * everything else is refused. Local mode is untouched.
  */
-studentIdVerificationRoutes.use('*', async (c, next) => {
+// Scoped to its own paths: this app is mounted at '/', so a bare '*' would catch every admin route registered after it.
+const managedAtUniauth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!uniauthEnabled(c.env)) return next();
   if (c.req.method === 'GET' && c.req.path.endsWith('/student-id-verifications')) {
     const page = pagination(c.req.url, { allowPageSize: true, maxPageSize: 100 });
     return c.json({ ...page.wrap([], 0), pending_count: 0, managed_by: 'uniauth', review_url: UNIAUTH_ACCOUNT_URL });
   }
   return apiError(409, 'admin.errManagedAtUniauth');
-});
+};
+studentIdVerificationRoutes.use('/student-id-verifications', managedAtUniauth);
+studentIdVerificationRoutes.use('/student-id-verifications/*', managedAtUniauth);
 
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'] as const;
 

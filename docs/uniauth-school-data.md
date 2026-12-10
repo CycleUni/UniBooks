@@ -14,13 +14,13 @@ UniBooks checks its policy BEFORE calling UniAuth: campus-address shape and know
 
 1. Freeze school writes in UniBooks (maintenance mode) and export: `schools`, `users`, `region_verifications`, `student_id_verifications`, `user_schools`.
 2. Import into UniAuth with `UniAuth/api/scripts/migrate-unibooks-school.mjs` (SQL, report, photo list; see `UniAuth/docs/03-unibooks-migration.md`, section "School verification data"). Resolve every conflict in the report first, apply the SQL, move the pending photos.
-3. In UniAuth register UniBooks' Google client id in `google_audiences` (campus Google verification is checked there) and confirm the `uniauth-events-unibooks` queue exists.
+3. Prerequisites at UniAuth: the hosted page `/account/verify-school-email` (the link in the verification e-mail) and an admin screen for student-ID review (`/admin/student-id-requests` is API only until web ships it; UniBooks' admin notice links to `/account`); region-scoped UniBooks staff cannot review there (UniAuth has platform admins only). Register UniBooks' Google client id in `google_audiences` (campus Google verification is checked there) and confirm the `uniauth-events-unibooks` queue exists.
 4. Deploy UniBooks, then set `AUTH_BACKEND=uniauth`. The three old tables are not dropped.
 5. First reads refresh the local copy from UniAuth (see below), so nothing has to be copied back. A user's copy is replaced on their next `/me`, on any `school.*` event, or on the next page that probes it.
 
 Links in verification e-mails sent by UniBooks before the cutover (24 h) stop working: `POST /auth/verify` answers 404 under uniauth, new links open UniAuth's page `/account/verify-school-email`.
 
-Rolling back (`AUTH_BACKEND=local`) makes the old tables the truth again; anything verified at UniAuth after the cutover is not in them.
+Rolling back (`AUTH_BACKEND=local`): after the cutover `region_verifications`, `user_schools` and `school_prompted_at` hold UniAuth-derived data (see the local copy below), and `student_id_verifications` is stale. To go back, restore the three tables from the step-1 export, and accept that anything verified or reviewed at UniAuth after the export has to be re-entered by hand.
 
 ## Where UniBooks reads from afterwards
 
@@ -33,6 +33,8 @@ Rolling back (`AUTH_BACKEND=local`) makes the old tables the truth again; anythi
 | Student number for a drive claim (`drives/claims`) | `getSchoolStatus`, uncached |
 | Other people's badges, schools, trade checks (`isVerifiedIn`, `assertMayTrade`, listings, orders, chats) | the local copy, checked against `getSchoolStatuses` (one call per 200 users) |
 | Review, approve, reject, revoke | UniAuth's admin API only. UniBooks' admin student-ID screen shows a notice and a link, and its routes answer 409 `admin.errManagedAtUniauth`; staff-made verification edits in the admin user PATCH answer 409 `admin.errSchoolDataAtUniauth` |
+
+Because of that derivation, the admin school edits that would orphan verifications are refused under uniauth: changing a school's `code` or `region` (PATCH `/admin/schools/:id`, and a changed code in the bulk import) answers 409 `admin.errSchoolIdAtUniauth`; other edits (names, domains, the policy flags) work. Merge or rename schools at UniAuth first, then here.
 
 School ids: UniAuth's are `<REGION>-<CODE>` (`TW-NTU`). UniBooks has no stored `auth_school_id` column; the id is derived from `schools.region_code` and `schools.code` (the same rule the import tool uses) and mapped back through every school row, inactive ones included (`services/accounts/schoolData.ts`). A UniAuth school with no UniBooks row is skipped in the copy.
 
