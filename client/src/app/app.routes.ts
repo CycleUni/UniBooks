@@ -50,6 +50,12 @@ const featureRoutes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.LoginPage),
   },
   {
+    path: 'terms',
+    data: { seo: { titleKey: 'terms.title' } },
+    canActivate: [authGuard],
+    loadComponent: () => import('./features/auth/terms').then((m) => m.TermsPage),
+  },
+  {
     path: 'register',
     data: { seo: { titleKey: 'auth.registerTitle' }, preload: true },
     canActivate: [guestGuard],

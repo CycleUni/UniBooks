@@ -771,6 +771,26 @@ export class AuthStore {
     return this.user();
   }
 
+  /**
+   * Terms UniAuth wants accepted before the person goes on (the sign-in answered `terms_required`). Set by a
+   * sign-in, cleared once /terms has posted them; the sign-in pages send the person to /terms while it is set.
+   */
+  readonly termsPending = signal(false);
+
+  private noteTerms(response: any): void {
+    if (Array.isArray(response?.terms_required) && response.terms_required.length > 0) this.termsPending.set(true);
+  }
+
+  getTerms(): Observable<{ documents: { document: string; version: string }[]; outdated: boolean }> {
+    return this.http.get<{ documents: { document: string; version: string }[]; outdated: boolean }>('/auth/terms');
+  }
+
+  acceptTerms(documents: { document: string; version: string }[]): Observable<{ code: string; missing: string[] }> {
+    return this.http
+      .post<{ code: string; missing: string[] }>('/auth/terms', { documents })
+      .pipe(tap(r => this.termsPending.set(r.missing.length > 0)));
+  }
+
   /** `challenge`: a Turnstile token, when the server asked for one. */
   login(email: string, password: string, challenge?: string): Observable<any> {
     const body = challenge ? { email, password, cf_turnstile_response: challenge } : { email, password };
@@ -779,6 +799,7 @@ export class AuthStore {
       tap(response => {
         if (isLoginSuccess(response)) {
           this.signInPending = true;
+          this.noteTerms(response);
           this.markSignedIn();
           this.ga.trackLogin('Password');
         }
@@ -814,6 +835,7 @@ export class AuthStore {
       tap(response => {
         if (isLoginSuccess(response)) {
           this.signInPending = true;
+          this.noteTerms(response);
           this.markSignedIn();
           this.ga.trackLogin('Google');
         }

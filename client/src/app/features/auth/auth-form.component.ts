@@ -583,6 +583,14 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     // bounces the now-logged-in user forward again — a Back button that
     // visibly does nothing.
     const target = this.returnUrl || this.regionLink.path(['/account']);
+    if (this.auth.termsPending()) {
+      // New or changed terms: /terms first, then on to where the visitor was going.
+      this.router.navigate(this.regionLink.path(['/terms']), {
+        replaceUrl: true,
+        queryParams: this.returnUrl ? { returnUrl: this.returnUrl } : {}
+      });
+      return;
+    }
     if (typeof target === 'string') {
       if (isEventPath(target)) {
         window.location.replace(target);

@@ -27,6 +27,7 @@ describe('AuthFormComponent', () => {
   let mockGoogle: any;
   let mockRouter: any;
   let isAuthenticated: ReturnType<typeof signal<boolean>>;
+  let termsPending: ReturnType<typeof signal<boolean>>;
   let queryParams: Record<string, string>;
   let currentRegionObj: ReturnType<typeof signal<any>>;
   let mockTurnstile: any;
@@ -43,10 +44,12 @@ describe('AuthFormComponent', () => {
     localStorage.clear();
     delete (window as any).PublicKeyCredential;
     isAuthenticated = signal(false);
+    termsPending = signal(false);
     queryParams = {};
     currentRegionObj = signal({ code: 'TW', edu_email_suffix: ['.edu.tw'] });
     mockAuth = {
       isAuthenticated,
+      termsPending,
       isLoggedIn: () => isAuthenticated(),
       login: vi.fn().mockReturnValue(of({})),
       register: vi.fn().mockReturnValue(of({})),
@@ -292,6 +295,22 @@ describe('AuthFormComponent', () => {
     fixture.detectChanges();
 
     expect(mockRouter.navigateByUrl).toHaveBeenCalledWith('/tw/listing/42', { replaceUrl: true });
+  });
+
+  it('goes to /terms first when the sign-in left terms to accept, keeping returnUrl', () => {
+    TestBed.overrideProvider(ActivatedRoute, {
+      useValue: { snapshot: { queryParamMap: convertToParamMap({ returnUrl: '/tw/listing/42' }) } }
+    });
+    build('login');
+    termsPending.set(true);
+    isAuthenticated.set(true);
+    fixture.detectChanges();
+
+    expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+    expect(mockRouter.navigate).toHaveBeenCalledWith(expect.arrayContaining(['terms']), {
+      replaceUrl: true,
+      queryParams: { returnUrl: '/tw/listing/42' }
+    });
   });
 
   it('keeps a failed login on the page and shows the error', () => {

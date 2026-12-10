@@ -857,6 +857,44 @@ describe('AuthStore cookie session', () => {
     httpMock.expectNone('/auth/me');
   });
 
+  it('remembers the terms a sign-in still wants accepted, until they are posted', async () => {
+    const store = build();
+    await router.navigateByUrl('/tw');
+    expect(store.termsPending()).toBe(false);
+
+    store.login('a@b.c', 'pw').subscribe();
+    setSessionHint();
+    httpMock.expectOne('/auth/login').flush({ code: 'auth.loginSuccess', user_id: 1, terms_required: ['cycleuni', 'unibooks'] });
+    httpMock.expectOne('/auth/me').flush({ id: 1, email: 'a@b.c' });
+    expect(store.termsPending()).toBe(true);
+
+    const docs = [{ document: 'cycleuni', version: '2026-12-01' }];
+    store.acceptTerms(docs).subscribe();
+    const post = httpMock.expectOne('/auth/terms');
+    expect(post.request.method).toBe('POST');
+    expect(post.request.body).toEqual({ documents: docs });
+    post.flush({ code: 'auth.termsAccepted', missing: [] });
+    expect(store.termsPending()).toBe(false);
+  });
+
+  it('keeps the terms pending while some are still missing', async () => {
+    const store = build();
+    store.termsPending.set(true);
+    store.acceptTerms([{ document: 'cycleuni', version: 'v' }]).subscribe();
+    httpMock.expectOne('/auth/terms').flush({ code: 'auth.termsAccepted', missing: ['unibooks'] });
+    expect(store.termsPending()).toBe(true);
+  });
+
+  it('a sign-in with nothing outstanding leaves the terms flag off', async () => {
+    const store = build();
+    await router.navigateByUrl('/tw');
+    store.login('a@b.c', 'pw').subscribe();
+    setSessionHint();
+    httpMock.expectOne('/auth/login').flush({ code: 'auth.loginSuccess', user_id: 1 });
+    httpMock.expectOne('/auth/me').flush({ id: 1, email: 'a@b.c' });
+    expect(store.termsPending()).toBe(false);
+  });
+
   it('logout() revokes on the server and clears every trace here', async () => {
     setSessionHint();
     const store = build();
