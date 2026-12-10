@@ -2,6 +2,7 @@ import { env } from 'cloudflare:workers';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
+import { signToken } from '../../src/lib/jwt';
 import type { UniAuthRpc, UniAuthUser } from '../../src/lib/uniauth';
 import { createUser, login, seedReference, sessionOf } from './helpers';
 
@@ -34,15 +35,22 @@ function fake(result: unknown) {
     register: answer('register'),
     requestPasswordReset: answer('requestPasswordReset'),
     changePassword: answer('changePassword'),
+    passkeyLoginOptions: answer('passkeyLoginOptions'),
+    signInWithPasskey: answer('signInWithPasskey'),
+    listPasskeys: answer('listPasskeys'),
+    passkeyRegistrationOptions: answer('passkeyRegistrationOptions'),
+    verifyPasskeyRegistration: answer('verifyPasskeyRegistration'),
+    renamePasskey: answer('renamePasskey'),
+    deletePasskey: answer('deletePasskey'),
   } as unknown as UniAuthRpc;
   return { sent, env: { ...env, AUTH_BACKEND: 'uniauth', AUTH } };
 }
 
-async function post(path: string, body: unknown, e: typeof env): Promise<Response> {
+async function post(path: string, body: unknown, e: typeof env, headers: Record<string, string> = {}): Promise<Response> {
   const ctx = createExecutionContext();
   const res = await app.request(
     `http://x${path}`,
-    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) },
     e,
     ctx,
   );
@@ -216,5 +224,217 @@ describe('AUTH_BACKEND=uniauth', () => {
     const bad = await call(wrong.env);
     expect(bad.status).toBe(400);
     expect(JSON.stringify(await bad.json())).toContain('old_password');
+  });
+
+  describe('passkeys (UniAuth, RP ID cycleuni.com over Related Origin Requests)', () => {
+    const origin = { Origin: 'http://x' };
+
+    it('login options: the browser origin and IP are forwarded; the shape is the local one', async () => {
+      const f = fake({ ok: true, data: { challengeId: 'ch-1', options: { rpId: 'cycleuni.com', challenge: 'c' } } });
+      const res = await post('/api/v1/auth/passkeys/login/options', {}, f.env, { ...origin, 'CF-Connecting-IP': '1.2.3.4' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ challenge_id: 'ch-1', options: { rpId: 'cycleuni.com', challenge: 'c' } });
+      expect(f.sent[0]).toEqual({ method: 'passkeyLoginOptions', input: { origin: 'http://x', clientIp: '1.2.3.4' } });
+    });
+
+    it("an Origin that is not the app's own (or none) is refused before UniAuth is asked", async () => {
+      const f = fake({ ok: true, data: { challengeId: 'ch-1', options: {} } });
+      for (const headers of [{ Origin: 'https://evil.example' }, {}] as Record<string, string>[]) {
+        const r = await app.request(
+          'http://x/api/v1/auth/passkeys/login/options',
+          { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' },
+          f.env,
+          createExecutionContext(),
+        );
+        expect(r.status).toBe(403);
+        expect(await r.json()).toMatchObject({ error: { code: expect.stringMatching(/errForbiddenOrigin|errCrossSite/) } });
+      }
+      expect(f.sent).toHaveLength(0);
+    });
+
+    it('login verify: signs in like the other paths (mirror row, session, terms) and asks for no second step', async () => {
+      await seedReference();
+      const f = fake({ ok: true, data: { user: au({ id: 'ua-pk-1', email: 'pk1@example.com' }), consentsRequired: ['unibooks'] } });
+      // A leftover local two-step setting must not ask for another passkey after a passkey.
+      await env.DB.prepare(
+        "INSERT INTO users (id, email, name, first_name, last_name, role, is_active, passkey_2fa, created_at, updated_at) VALUES ('ua-pk-1','pk1@example.com','x','x','x','user',1,1,'2020-01-01','2020-01-01')",
+      ).run();
+      await env.DB.prepare(
+        "INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, created_at) VALUES ('legacy', 'ua-pk-1', 'k', 0, 'singleDevice', 0, 'old', '2020-01-01')",
+      ).run();
+      const res = await post(
+        '/api/v1/auth/passkeys/login/verify',
+        { challenge_id: 'ch-1', response: { id: 'cred', rawId: 'cred' }, cf_turnstile_response: 'tok' },
+        f.env,
+        origin,
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ code: 'auth.loginSuccess', user_id: 'ua-pk-1', terms_required: ['unibooks'] });
+      expect(f.sent[0]).toMatchObject({
+        method: 'signInWithPasskey',
+        input: { challengeId: 'ch-1', response: { id: 'cred' }, origin: 'http://x', turnstileToken: 'tok' },
+      });
+      expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-ub_at='))).toBe(true);
+    });
+
+    it('login verify: a ban kept in UniBooks blocks it, a refusal from UniAuth passes through, a missing challenge is a 400', async () => {
+      const id = await createUser('pkban@example.com');
+      await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+      const banned = fake({ ok: true, data: { user: au({ id, email: 'pkban@example.com' }) } });
+      const body = { challenge_id: 'ch', response: { id: 'cred' } };
+      expect((await post('/api/v1/auth/passkeys/login/verify', body, banned.env, origin)).status).toBe(403);
+      const refused = fake({ ok: false, code: 'auth.errPasskeyFailed', status: 401 });
+      const r = await post('/api/v1/auth/passkeys/login/verify', body, refused.env, origin);
+      expect(r.status).toBe(401);
+      expect(await r.json()).toEqual({ error: { code: 'auth.errPasskeyFailed' } });
+      expect((await post('/api/v1/auth/passkeys/login/verify', {}, refused.env, origin)).status).toBe(400);
+    });
+
+    it('management: list, register, rename and delete go to UniAuth for the signed-in user, recent sign-in first', async () => {
+      await seedReference();
+      const userId = await createUser('pkm@example.com');
+      const { access } = await login('pkm@example.com');
+      const calls: { method: string; input: unknown }[] = [];
+      const rpc = (method: string, data: unknown) => (input: unknown) => {
+        calls.push({ method, input });
+        return Promise.resolve(typeof data === 'function' ? data() : { ok: true, data });
+      };
+      const e = {
+        ...env,
+        AUTH_BACKEND: 'uniauth',
+        AUTH: {
+          listPasskeys: rpc('listPasskeys', {
+            passkeys: [
+              { id: 'a', name: 'Old', deviceType: 'multiDevice', backedUp: true, createdAt: '2026-01-01T00:00:00Z', lastUsedAt: null },
+              {
+                id: 'b',
+                name: 'New',
+                deviceType: 'singleDevice',
+                backedUp: false,
+                createdAt: '2026-02-01T00:00:00Z',
+                lastUsedAt: '2026-03-01T00:00:00Z',
+              },
+            ],
+          }),
+          passkeyRegistrationOptions: rpc('passkeyRegistrationOptions', { challengeId: 'reg-1', options: { rpId: 'cycleuni.com' } }),
+          verifyPasskeyRegistration: rpc('verifyPasskeyRegistration', { id: 'new', name: 'Laptop' }),
+          renamePasskey: rpc('renamePasskey', { id: 'a', name: 'Phone' }),
+          deletePasskey: rpc('deletePasskey', { status: 'deleted' }),
+        } as unknown as UniAuthRpc,
+      } as typeof env;
+      const call = async (method: string, path: string, body?: unknown, who = access) => {
+        const ctx = createExecutionContext();
+        const r = await app.request(
+          `http://x/api/v1/auth${path}`,
+          {
+            method,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${who}`, ...origin },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          },
+          e,
+          ctx,
+        );
+        await waitOnExecutionContext(ctx);
+        return r;
+      };
+
+      const list = await call('GET', '/passkeys');
+      expect(await list.json()).toEqual([
+        expect.objectContaining({
+          id: 'b',
+          name: 'New',
+          device_type: 'singleDevice',
+          backed_up: false,
+          last_used_at: '2026-03-01T00:00:00Z',
+          provider: null,
+        }),
+        expect.objectContaining({ id: 'a', name: 'Old', device_type: 'multiDevice', backed_up: true, last_used_at: null }),
+      ]);
+      expect(calls[0]).toEqual({ method: 'listPasskeys', input: { userId } });
+
+      const opts = await call('POST', '/passkeys/register/options', {});
+      expect(await opts.json()).toEqual({ challenge_id: 'reg-1', options: { rpId: 'cycleuni.com' } });
+      expect(calls[1]).toEqual({ method: 'passkeyRegistrationOptions', input: { userId, origin: 'http://x' } });
+
+      const verify = await call('POST', '/passkeys/register/verify', { challenge_id: 'reg-1', response: { id: 'new' }, name: ' Laptop ' });
+      expect(verify.status).toBe(201);
+      expect(await verify.json()).toEqual({ id: 'new', name: 'Laptop' });
+      expect(calls[2]).toEqual({
+        method: 'verifyPasskeyRegistration',
+        input: { userId, challengeId: 'reg-1', response: { id: 'new' }, origin: 'http://x', name: 'Laptop' },
+      });
+
+      const rename = await call('PATCH', '/passkeys/a', { name: 'Phone' });
+      expect(await rename.json()).toEqual({ id: 'a', name: 'Phone' });
+      expect(calls[3]).toEqual({ method: 'renamePasskey', input: { userId, id: 'a', name: 'Phone' } });
+
+      const del = await call('DELETE', '/passkeys/a');
+      expect(del.status).toBe(204);
+      expect(calls[4]).toEqual({ method: 'deletePasskey', input: { userId, id: 'a' } });
+
+      // Not a recent sign-in: UniAuth does not check, so UniBooks does before asking it.
+      const stale = await signToken('access', { user_id: userId, auth_time: Math.floor(Date.now() / 1000) - 3600 }, env);
+      const before = calls.length;
+      for (const [m, path, body] of [
+        ['POST', '/passkeys/register/options', {}],
+        ['POST', '/passkeys/register/verify', { challenge_id: 'x', response: { id: 'y' } }],
+        ['DELETE', '/passkeys/a', undefined],
+      ] as const) {
+        const r = await call(m, path, body, stale);
+        expect(r.status).toBe(403);
+        expect(await r.json()).toEqual({ error: { code: 'auth.errReauthRequired' } });
+      }
+      expect(calls).toHaveLength(before);
+    });
+
+    it('delete: the last-sign-in-method refusal from UniAuth passes through', async () => {
+      const userId = await createUser('pkdel@example.com');
+      const { access } = await login('pkdel@example.com');
+      const f = fake({ ok: false, code: 'auth.errLastSignInMethod', status: 409 });
+      const ctx = createExecutionContext();
+      const r = await app.request(
+        'http://x/api/v1/auth/passkeys/a',
+        { method: 'DELETE', headers: { Authorization: `Bearer ${access}`, ...origin } },
+        f.env,
+        ctx,
+      );
+      expect(r.status).toBe(409);
+      expect(await r.json()).toEqual({ error: { code: 'auth.errLastSignInMethod' } });
+      expect(f.sent[0]).toMatchObject({ method: 'deletePasskey', input: { userId, id: 'a' } });
+    });
+
+    it('two-step with a UniBooks passkey: can be switched off, not on (404); /auth/config says where passkeys live', async () => {
+      const userId = await createUser('pk2fa@example.com');
+      const { access } = await login('pk2fa@example.com');
+      const f = fake({ ok: true, data: {} });
+      const put = (enabled: boolean, e: typeof env) =>
+        app.request(
+          'http://x/api/v1/auth/passkeys/2fa',
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` },
+            body: JSON.stringify({ enabled }),
+          },
+          e,
+          createExecutionContext(),
+        );
+      expect((await put(true, f.env)).status).toBe(404);
+      expect((await put(false, f.env)).status).toBe(200);
+      expect(userId).toBeTruthy();
+
+      const cfg = (e: typeof env) => app.request('http://x/api/v1/auth/config', {}, e, createExecutionContext());
+      expect((await (await cfg(f.env)).json()) as object).toMatchObject({
+        passkeys: { provider: 'uniauth', rp_id: 'cycleuni.com', manage_url: 'https://cycleuni.com/account' },
+      });
+      expect((await (await cfg({ ...env, AUTH_BACKEND: 'local' })).json()) as object).toMatchObject({ passkeys: { provider: 'local' } });
+    });
+
+    it('local mode: the passkey routes do not call UniAuth', async () => {
+      const f = fake({ ok: true, data: { challengeId: 'x', options: {} } });
+      const res = await post('/api/v1/auth/passkeys/login/options', {}, { ...f.env, AUTH_BACKEND: 'local' }, origin);
+      expect(res.status).toBe(200);
+      expect(f.sent).toHaveLength(0);
+      expect(((await res.json()) as { challenge_id: string }).challenge_id).not.toBe('x');
+    });
   });
 });

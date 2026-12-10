@@ -35,6 +35,20 @@ export interface UniAuthExchange {
   [key: string]: unknown;
 }
 
+/** A passkey as UniAuth lists it. */
+export interface UniAuthPasskey {
+  id: string;
+  name: string;
+  deviceType: 'singleDevice' | 'multiDevice';
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** Where UniAuth keeps the passkeys: the RP ID of every credential, and the hosted page to manage them without Related Origin Requests. */
+export const UNIAUTH_PASSKEY_RP_ID = 'cycleuni.com';
+export const UNIAUTH_ACCOUNT_URL = 'https://cycleuni.com/account';
+
 export interface UniAuthRpc {
   ping(): UniAuthResult<{ client: string; env: string }>;
   signInWithPassword(input: {
@@ -63,6 +77,28 @@ export interface UniAuthRpc {
     documents: { document: string; version: string }[];
   }): Promise<UniAuthResult<{ missing: string[] }>>;
   ackMerge(input: { requestId: string; ok: boolean; reason?: string | undefined }): Promise<UniAuthResult<{ status: string }>>;
+  passkeyLoginOptions(input: {
+    origin?: string | undefined;
+    clientIp?: string | undefined;
+  }): Promise<UniAuthResult<{ challengeId: string; options: unknown }>>;
+  signInWithPasskey(input: {
+    challengeId: string;
+    response: unknown;
+    origin: string;
+    clientIp?: string | undefined;
+    turnstileToken?: string | undefined;
+  }): Promise<UniAuthResult<UniAuthExchange>>;
+  listPasskeys(input: { userId: string }): Promise<UniAuthResult<{ passkeys: UniAuthPasskey[] }>>;
+  passkeyRegistrationOptions(input: { userId: string; origin: string }): Promise<UniAuthResult<{ challengeId: string; options: unknown }>>;
+  verifyPasskeyRegistration(input: {
+    userId: string;
+    challengeId: string;
+    response: unknown;
+    origin: string;
+    name?: string | undefined;
+  }): Promise<UniAuthResult<{ id: string; name: string }>>;
+  renamePasskey(input: { userId: string; id: string; name: string }): Promise<UniAuthResult<{ id: string; name: string }>>;
+  deletePasskey(input: { userId: string; id: string }): Promise<UniAuthResult<{ status: 'deleted' }>>;
   resolveUsername(input: { username: string }): Promise<UniAuthResult<{ userId: string } | null>>;
 }
 

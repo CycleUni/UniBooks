@@ -9,7 +9,7 @@ import { UiSuccessCheck } from '../../shared/ui/success-check.component';
 import { UiSkeleton } from '../../shared/ui/skeleton.component';
 import { UiErrorState } from '../../shared/ui/error-state.component';
 import { RegionLinkDirective } from '../../core/region-link.directive';
-import { AuthStore, PasskeyItem, isUserCancellation } from '../../core/auth.store';
+import { AuthStore, PasskeyAccess, PasskeyItem, isUserCancellation } from '../../core/auth.store';
 import { AccountService } from '../../core/services/account.service';
 import { RegionService, Region } from '../../core/region.service';
 import { ToastService } from '../../core/services/toast.service';
@@ -72,6 +72,12 @@ export class SettingsComponent implements OnInit {
   hasPassword = true;
 
   passkeys: PasskeyItem[] = [];
+  /** What passkeys can do on this page; 'pending' until the backend and the browser have been asked. */
+  passkeyAccess: PasskeyAccess | { state: 'pending'; provider: 'local'; manageUrl: null } = {
+    state: 'pending',
+    provider: 'local',
+    manageUrl: null,
+  };
   passkeyTwoStep = false;
   savingTwoStep = false;
   passkeysLoading = false;
@@ -178,6 +184,7 @@ export class SettingsComponent implements OnInit {
     this.loadSchoolsMetadata();
     if (this.supportsPasskeys) {
       this.loadPasskeys();
+      void this.loadPasskeyAccess();
     }
 
     const token = this.route.snapshot.queryParamMap.get('email_change_token');
@@ -413,6 +420,20 @@ export class SettingsComponent implements OnInit {
         this.toast.error(parseApiError(err, this.i18n, 'acct.updateFailed'));
       },
     });
+  }
+
+  async loadPasskeyAccess(): Promise<void> {
+    const ask = this.authStore.passkeyAccess;
+    this.passkeyAccess =
+      typeof ask === 'function'
+        ? await ask.call(this.authStore)
+        : { state: 'usable', provider: 'local', manageUrl: null };
+    this.cdr.markForCheck();
+  }
+
+  /** UniBooks' own two-step is not offered with UniAuth's passkeys; an account that still has it on can switch it off. */
+  get showTwoStep(): boolean {
+    return this.passkeys.length > 0 && (this.passkeyAccess.provider !== 'uniauth' || this.passkeyTwoStep);
   }
 
   loadPasskeys(): void {

@@ -237,7 +237,7 @@
       </div>
     </div>
 
-    <div class="avatar-visibility" *ngIf="passkeys.length > 0" style="margin-top: 16px">
+    <div class="avatar-visibility" *ngIf="showTwoStep" style="margin-top: 16px">
       <div class="avatar-visibility-text">
         <span class="avatar-visibility-label" id="two-step-label">{{ 'acct.twoStepTitle' | t }}</span>
         <p class="avatar-visibility-desc" id="two-step-desc">{{ 'acct.twoStepDesc' | t }}</p>
@@ -258,9 +258,22 @@
       </label>
     </div>
 
-    <ui-button variant="white" class="mt-4" (onClick)="onAddPasskey()" [disabled]="isAddingPasskey">
+    <ui-button
+      *ngIf="passkeyAccess.state === 'usable'"
+      variant="white"
+      class="mt-4"
+      (onClick)="onAddPasskey()"
+      [disabled]="isAddingPasskey"
+    >
       {{ (isAddingPasskey ? 'acct.addingPasskey' : 'acct.addPasskey') | t }}
     </ui-button>
+
+    <p *ngIf="passkeyAccess.state === 'hosted'" class="text-muted passkey-hosted-note" style="margin-top: 16px">
+      {{ 'acct.passkeysHostedNote' | t }}
+      <a *ngIf="passkeyAccess.manageUrl" [href]="passkeyAccess.manageUrl" target="_blank" rel="noopener">{{
+        'acct.passkeysHostedLink' | t
+      }}</a>
+    </p>
   </div>
 
   <div class="form-group danger-zone" *ngIf="(isGoogleLinked || passkeys.length > 0) && hasPassword">

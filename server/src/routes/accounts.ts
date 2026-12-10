@@ -69,6 +69,16 @@ import {
 import { UUID_RE } from '../lib/uuid';
 import { nowIso } from '../lib/time';
 import { mirrorUser, uniauthEnabled, unwrapAuth } from '../services/accounts/uniauth';
+import {
+  uniauthDeletePasskey,
+  uniauthListPasskeys,
+  uniauthPasskeyConfig,
+  uniauthPasskeyExchange,
+  uniauthPasskeyLoginOptions,
+  uniauthPasskeyRegistrationOptions,
+  uniauthRenamePasskey,
+  uniauthVerifyPasskeyRegistration,
+} from '../services/accounts/uniauthPasskeys';
 import { isUniqueViolation } from '../lib/db';
 import { issueMemberToken, verifyMemberToken } from '../lib/member-token';
 import { normalizeStudentNumber } from '../lib/studentNumber';
@@ -1037,9 +1047,11 @@ async function finishUniauthSignIn(
   user: Awaited<ReturnType<typeof mirrorUser>>,
   withRegion = false,
   consentsRequired: readonly string[] = [],
+  viaPasskey = false,
 ) {
   if (accountDisabled(user)) apiError(403, 'auth.errAccountDisabled');
-  const second = await beginSecondFactor(c, user);
+  // A passkey is both factors already: no second step after it (as in the local passkey sign-in).
+  const second = viaPasskey ? null : await beginSecondFactor(c, user);
   if (second) return second;
   setSession(c, await issueTokens(c.env, user.id));
   await touchLastLogin(c.env, user.id);
@@ -1228,7 +1240,12 @@ accountRoutes.get('/config', (c) => {
   };
   const fcmConfigured = !!env.FIREBASE_SERVICE_ACCOUNT_JSON && !!env.FIREBASE_PROJECT_ID;
   const complete = fcmConfigured && web.api_key && web.app_id && web.messaging_sender_id && web.vapid_key;
-  return c.json({ google_client_id: c.env.GOOGLE_CLIENT_ID ?? '', fcm: complete ? web : null });
+  return c.json({
+    google_client_id: c.env.GOOGLE_CLIENT_ID ?? '',
+    fcm: complete ? web : null,
+    // Where passkeys live: UniAuth (RP ID cycleuni.com, reached through Related Origin Requests), or here.
+    passkeys: uniauthEnabled(c.env) ? uniauthPasskeyConfig : { provider: 'local' },
+  });
 });
 
 accountRoutes.post('/logout', optionalAuthMiddleware(), async (c) => {
@@ -1273,6 +1290,7 @@ accountRoutes.post(
   rateLimit('passkey-register', RATES.passkeyRegister),
   requireRecentSignIn(),
   async (c) => {
+    if (uniauthEnabled(c.env)) return uniauthPasskeyRegistrationOptions(c, c.get('user')!.id);
     const user = await currentUser(c);
     return getPasskeyRegistrationOptions(c, user);
   },
@@ -1283,6 +1301,7 @@ accountRoutes.post(
   rateLimit('passkey-register', RATES.passkeyRegister),
   requireRecentSignIn(),
   async (c) => {
+    if (uniauthEnabled(c.env)) return uniauthPasskeyRegistrationOptions(c, c.get('user')!.id);
     const user = await currentUser(c);
     return getPasskeyRegistrationOptions(c, user);
   },
@@ -1294,6 +1313,7 @@ accountRoutes.post(
   rateLimit('passkey-register', RATES.passkeyRegister),
   requireRecentSignIn(),
   async (c) => {
+    if (uniauthEnabled(c.env)) return uniauthVerifyPasskeyRegistration(c, c.get('user')!.id);
     const user = await currentUser(c);
     return verifyPasskeyRegistration(c, user);
   },
@@ -1304,16 +1324,22 @@ accountRoutes.post(
   rateLimit('passkey-register', RATES.passkeyRegister),
   requireRecentSignIn(),
   async (c) => {
+    if (uniauthEnabled(c.env)) return uniauthVerifyPasskeyRegistration(c, c.get('user')!.id);
     const user = await currentUser(c);
     return verifyPasskeyRegistration(c, user);
   },
 );
 
 accountRoutes.post('/passkeys/login/options', rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthPasskeyLoginOptions(c);
   return getPasskeyLoginOptions(c);
 });
 
 accountRoutes.post('/passkeys/login/verify', rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
+  if (uniauthEnabled(c.env)) {
+    const { user, consentsRequired } = await uniauthPasskeyExchange(c);
+    return finishUniauthSignIn(c, user, false, consentsRequired, true);
+  }
   return verifyPasskeyLogin(c);
 });
 
@@ -1323,18 +1349,23 @@ accountRoutes.post('/passkeys/2fa/verify', rateLimit('passkey-login', RATES.pass
 
 accountRoutes.put('/passkeys/2fa', authMiddleware(), async (c) => {
   const user = await currentUser(c);
-  return setPasskeyTwoStep(c, user);
+  // Passkeys live at UniAuth, which has its own "passkey required" setting on its account page. UniBooks' two-step
+  // is tied to its own passkeys: it can only be switched off here (for accounts that still have it), not on.
+  return setPasskeyTwoStep(c, user, { allowEnable: !uniauthEnabled(c.env) });
 });
 
 accountRoutes.get('/passkeys', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthListPasskeys(c, c.get('user')!.id);
   return listUserPasskeys(c, c.get('user')!.id);
 });
 
 accountRoutes.patch('/passkeys/:id', authMiddleware(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthRenamePasskey(c, c.get('user')!.id, c.req.param('id'));
   return renameUserPasskey(c, c.get('user')!.id, c.req.param('id'));
 });
 
 accountRoutes.delete('/passkeys/:id', authMiddleware(), requireRecentSignIn(), async (c) => {
+  if (uniauthEnabled(c.env)) return uniauthDeletePasskey(c, c.get('user')!.id, c.req.param('id'));
   const user = await currentUser(c);
   return deleteUserPasskey(c, user, c.req.param('id'));
 });

@@ -431,11 +431,12 @@ export async function verifySecondFactor(c: C) {
 }
 
 /** Turn passkey two-step on or off. Turning it on needs a passkey to ask for. */
-export async function setPasskeyTwoStep(c: C, user: User) {
+export async function setPasskeyTwoStep(c: C, user: User, { allowEnable = true }: { allowEnable?: boolean } = {}) {
   const body = await readJson(c.req);
   if (typeof body.enabled !== 'boolean') {
     apiError(400, 'common.errValidation');
   }
+  if (body.enabled && !allowEnable) apiError(404, 'common.errNotFound');
   // Turning it off takes a factor away: like adding or removing a passkey, it needs a recent sign-in.
   if (!body.enabled) assertRecentSignIn(c);
   if (body.enabled && (await countUserPasskeys(c.env, user.id)) === 0) {

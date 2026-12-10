@@ -342,4 +342,73 @@ describe('AuthStore Passkey API', () => {
       expect(completed).toBe(true);
     });
   });
+
+  describe('passkeyAccess (UniAuth passkeys over Related Origin Requests)', () => {
+    const configure = (passkeys: unknown) => {
+      const promise = authStore.passkeyAccess();
+      httpMock.expectOne('/auth/config').flush({ google_client_id: '', passkeys });
+      return promise;
+    };
+
+    it('supportsRelatedOrigins: only when getClientCapabilities says relatedOrigins is true', async () => {
+      const original = (globalThis as any).PublicKeyCredential;
+      try {
+        (globalThis as any).PublicKeyCredential = function () {};
+        expect(await webauthnBrowser.supportsRelatedOrigins()).toBe(false); // no getClientCapabilities
+        (globalThis as any).PublicKeyCredential.getClientCapabilities = async () => ({ relatedOrigins: true });
+        expect(await webauthnBrowser.supportsRelatedOrigins()).toBe(true);
+        (globalThis as any).PublicKeyCredential.getClientCapabilities = async () => ({ relatedOrigins: false });
+        expect(await webauthnBrowser.supportsRelatedOrigins()).toBe(false);
+        (globalThis as any).PublicKeyCredential.getClientCapabilities = async () => ({});
+        expect(await webauthnBrowser.supportsRelatedOrigins()).toBe(false);
+        (globalThis as any).PublicKeyCredential.getClientCapabilities = async () => {
+          throw new Error('boom');
+        };
+        expect(await webauthnBrowser.supportsRelatedOrigins()).toBe(false);
+      } finally {
+        (globalThis as any).PublicKeyCredential = original;
+      }
+    });
+
+    it('unsupported without WebAuthn, without asking the server', async () => {
+      vi.spyOn(webauthnBrowser, 'browserSupportsWebAuthn').mockReturnValue(false);
+      expect(await authStore.passkeyAccess()).toEqual({ state: 'unsupported', provider: 'local', manageUrl: null });
+    });
+
+    it('local passkeys are usable without asking about Related Origins', async () => {
+      vi.spyOn(webauthnBrowser, 'browserSupportsWebAuthn').mockReturnValue(true);
+      const related = vi.spyOn(webauthnBrowser, 'supportsRelatedOrigins');
+      expect(await configure({ provider: 'local' })).toEqual({ state: 'usable', provider: 'local', manageUrl: null });
+      expect(related).not.toHaveBeenCalled();
+    });
+
+    it('UniAuth passkeys: usable with Related Origins, hosted (link to the account page) without', async () => {
+      vi.spyOn(webauthnBrowser, 'browserSupportsWebAuthn').mockReturnValue(true);
+      const info = { provider: 'uniauth', rp_id: 'cycleuni.com', manage_url: 'https://cycleuni.com/account' };
+      vi.spyOn(webauthnBrowser, 'supportsRelatedOrigins').mockResolvedValue(true);
+      expect(await configure(info)).toEqual({ state: 'usable', provider: 'uniauth', manageUrl: 'https://cycleuni.com/account' });
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [HttpClientTestingModule, RouterTestingModule],
+        providers: [
+          AuthStore,
+          RegionLinkService,
+          { provide: RegionService, useValue: { region: signal('tw') } },
+          { provide: GoogleAnalyticsService, useValue: mockGa },
+        ],
+      });
+      authStore = TestBed.inject(AuthStore);
+      httpMock = TestBed.inject(HttpTestingController);
+      vi.spyOn(webauthnBrowser, 'supportsRelatedOrigins').mockResolvedValue(false);
+      expect(await configure(info)).toEqual({ state: 'hosted', provider: 'uniauth', manageUrl: 'https://cycleuni.com/account' });
+    });
+
+    it('an unanswered config behaves as before: usable', async () => {
+      vi.spyOn(webauthnBrowser, 'browserSupportsWebAuthn').mockReturnValue(true);
+      const promise = authStore.passkeyAccess();
+      httpMock.expectOne('/auth/config').flush('no', { status: 500, statusText: 'x' });
+      expect((await promise).state).toBe('usable');
+    });
+  });
 });

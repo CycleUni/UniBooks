@@ -751,6 +751,37 @@ describe('AuthFormComponent', () => {
         expect(mockAuth.passkeyLogin).toHaveBeenCalledWith({ useBrowserAutofill: true });
       });
 
+      it('does not start conditional flow when the passkeys are UniAuth\'s and the browser lacks Related Origins', async () => {
+        (window as any).PublicKeyCredential = {
+          isConditionalMediationAvailable: vi.fn().mockResolvedValue(true),
+        };
+        mockAuth.passkeyAccess = vi
+          .fn()
+          .mockResolvedValue({ state: 'hosted', provider: 'uniauth', manageUrl: 'https://cycleuni.com/account' });
+        mockAuth.passkeyLogin = vi.fn().mockReturnValue(of({}));
+        build('login');
+
+        await settle();
+
+        expect(mockAuth.passkeyAccess).toHaveBeenCalled();
+        expect(mockAuth.passkeyLogin).not.toHaveBeenCalled();
+      });
+
+      it('starts the conditional flow when UniAuth\'s passkeys are usable here', async () => {
+        (window as any).PublicKeyCredential = {
+          isConditionalMediationAvailable: vi.fn().mockResolvedValue(true),
+        };
+        mockAuth.passkeyAccess = vi
+          .fn()
+          .mockResolvedValue({ state: 'usable', provider: 'uniauth', manageUrl: 'https://cycleuni.com/account' });
+        mockAuth.passkeyLogin = vi.fn().mockReturnValue(of({ code: 'auth.loginSuccess' }));
+        build('login');
+
+        await settle();
+
+        expect(mockAuth.passkeyLogin).toHaveBeenCalledWith({ useBrowserAutofill: true });
+      });
+
       it('does not start conditional flow when isConditionalMediationAvailable is false', async () => {
         (window as any).PublicKeyCredential = {
           isConditionalMediationAvailable: vi.fn().mockResolvedValue(false),

@@ -367,6 +367,9 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.conditionalStarted || this.mode !== 'login') return;
     const available = await this.checkConditionalMediation();
     if (!available || this.mode !== 'login' || this.conditionalStarted) return;
+    // UniAuth's passkeys need Related Origin Requests here; without them the autofill would only fail.
+    if (typeof this.auth.passkeyAccess === 'function' && (await this.auth.passkeyAccess()).state !== 'usable') return;
+    if (this.mode !== 'login' || this.conditionalStarted) return;
 
     this.conditionalStarted = true;
     this.conditionalAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;

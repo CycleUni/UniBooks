@@ -2,7 +2,7 @@ import { DestroyRef, Injectable, Injector, signal, inject, untracked, runInInjec
 import { sentry } from './sentry';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { tap, catchError, filter, take, finalize, shareReplay, switchMap } from 'rxjs/operators';
-import { Observable, from, of, throwError } from 'rxjs';
+import { Observable, firstValueFrom, from, of, throwError } from 'rxjs';
 import type { StartAuthenticationOpts, StartRegistrationOpts } from '@simplewebauthn/browser';
 import { NavigationCancel, NavigationEnd, NavigationError, NavigationSkipped, Router } from '@angular/router';
 import { GoogleAnalyticsService } from './services/google-analytics.service';
@@ -73,7 +73,34 @@ export const webauthnBrowser = {
   startRegistration: async (opts: StartRegistrationOpts) => (await loadWebAuthn()).startRegistration(opts),
   /** Ends a prompt in progress; with the library not loaded yet, none can be. */
   cancelCeremony: (): void => webauthnModule?.WebAuthnAbortService.cancelCeremony(),
+  /**
+   * Related Origin Requests: may this page use a passkey whose RP ID belongs to another site (cycleuni.com)?
+   * Browsers without getClientCapabilities (or that answer anything but `relatedOrigins: true`) are unsupported.
+   */
+  supportsRelatedOrigins: async (): Promise<boolean> => {
+    try {
+      const get = (globalThis as any).PublicKeyCredential?.getClientCapabilities;
+      if (typeof get !== 'function') return false;
+      const caps = await get.call((globalThis as any).PublicKeyCredential);
+      return caps?.relatedOrigins === true;
+    } catch {
+      return false;
+    }
+  },
 };
+
+/**
+ * What this page can do with passkeys.
+ *  - usable: sign in, register and manage them here (UniBooks' own passkeys, or UniAuth's with Related Origin Requests).
+ *  - hosted: the passkeys are UniAuth's and this browser lacks Related Origin Requests: they can only be used and
+ *    added on the hosted account page (`manageUrl`).
+ *  - unsupported: no WebAuthn at all.
+ */
+export interface PasskeyAccess {
+  state: 'usable' | 'hosted' | 'unsupported';
+  provider: 'local' | 'uniauth';
+  manageUrl: string | null;
+}
 
 /** What the account may do: 'staff' reaches the admin area, 'admin' also manages staff and advertisers. */
 export type UserRole = 'user' | 'staff' | 'admin';
@@ -827,6 +854,28 @@ export class AuthStore {
       );
     }
     return this.authConfig$;
+  }
+
+  private passkeyAccess$: Promise<PasskeyAccess> | null = null;
+
+  /** Decided once per page: the backend's passkey setup (/auth/config) and, for UniAuth's, the browser's Related Origin support. */
+  passkeyAccess(): Promise<PasskeyAccess> {
+    return (this.passkeyAccess$ ??= this.resolvePasskeyAccess());
+  }
+
+  private async resolvePasskeyAccess(): Promise<PasskeyAccess> {
+    if (!this.supportsPasskeys()) return { state: 'unsupported', provider: 'local', manageUrl: null };
+    let config: any = null;
+    try {
+      config = await firstValueFrom(this.getAuthConfig());
+    } catch {
+      // No answer: behave as before (try the passkey), the server refuses what it cannot do.
+    }
+    const info = config?.passkeys;
+    if (info?.provider !== 'uniauth') return { state: 'usable', provider: 'local', manageUrl: null };
+    const manageUrl: string | null = typeof info.manage_url === 'string' ? info.manage_url : null;
+    const state = (await webauthnBrowser.supportsRelatedOrigins()) ? 'usable' : 'hosted';
+    return { state, provider: 'uniauth', manageUrl };
   }
 
   loginWithGoogle(credential: string): Observable<any> {

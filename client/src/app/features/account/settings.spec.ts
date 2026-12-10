@@ -329,4 +329,65 @@ describe('SettingsComponent', () => {
       expect(items[0].querySelector('.passkey-icon-fallback')).not.toBeNull();
     });
   });
+
+  describe('passkeys with UniAuth (Related Origin Requests)', () => {
+    const setup = async (access: unknown, profile: Record<string, unknown> = {}) => {
+      const fixture = TestBed.createComponent(SettingsComponent);
+      const comp = fixture.componentInstance;
+      (comp as any).authStore = {
+        supportsPasskeys: () => true,
+        updateUser: vi.fn(),
+        passkeyAccess: () => Promise.resolve(access),
+      };
+      (comp as any).accountService = {
+        listPasskeys: vi.fn().mockReturnValue(
+          of([
+            {
+              id: 'p1',
+              name: 'Phone',
+              created_at: '2026-10-17T00:00:00Z',
+              last_used_at: null,
+              device_type: 'multiDevice',
+              backed_up: true,
+            },
+          ]),
+        ),
+        getMyProfile: () => of(profile),
+      };
+      (comp as any).metadataService = { getMetadata: () => of({}) };
+      comp.ngOnInit();
+      comp.profileLoaded = true;
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+    const hosted = { state: 'hosted', provider: 'uniauth', manageUrl: 'https://cycleuni.com/account' };
+
+    it('without Related Origins: no add button, a note and a link to the account page; the list stays', async () => {
+      const el = await setup(hosted);
+      expect(el.querySelectorAll('.passkey-item').length).toBe(1);
+      expect(el.textContent).not.toContain('Add a passkey');
+      const note = el.querySelector('.passkey-hosted-note');
+      expect(note).not.toBeNull();
+      expect(note!.querySelector('a')!.getAttribute('href')).toBe('https://cycleuni.com/account');
+    });
+
+    it('with Related Origins: the add button shows and there is no note', async () => {
+      const el = await setup({ ...hosted, state: 'usable' });
+      expect(el.querySelector('.passkey-hosted-note')).toBeNull();
+      expect(el.textContent).toContain('Add a passkey');
+    });
+
+    it('local passkeys keep the add button and the two-step switch', async () => {
+      const el = await setup({ state: 'usable', provider: 'local', manageUrl: null });
+      expect(el.textContent).toContain('Add a passkey');
+      expect(el.querySelector('input[role="switch"]')).not.toBeNull();
+    });
+
+    it('UniAuth: no two-step switch, unless the account still has it on (to switch it off)', async () => {
+      const usable = { ...hosted, state: 'usable' };
+      expect((await setup(usable)).querySelector('input[role="switch"]')).toBeNull();
+      expect((await setup(usable, { passkey_2fa: true })).querySelector('input[role="switch"]')).not.toBeNull();
+    });
+  });
 });
