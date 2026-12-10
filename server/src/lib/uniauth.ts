@@ -53,6 +53,7 @@ export interface UniAuthRpc {
   rebind(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
   register(input: Record<string, unknown>): Promise<UniAuthResult<{ status: 'pending' }>>;
   requestPasswordReset(input: Record<string, unknown>): Promise<UniAuthResult<{ status: 'pending' }>>;
+  changePassword(input: { userId: string; currentPassword: string; newPassword: string }): Promise<UniAuthResult<{ status: 'changed' }>>;
   exchangeCode(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
   checkSession(input: { userId: string; tokenVersion?: number }): Promise<UniAuthResult<UniAuthSessionCheck>>;
   getProfiles(input: { userIds: string[] }): Promise<UniAuthResult<Record<string, unknown>>>;

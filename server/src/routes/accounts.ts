@@ -181,6 +181,7 @@ async function assertChallenge(c: C, token: unknown): Promise<void> {
 
 accountRoutes.post('/register', rateLimit('register', RATES.register), async (c) => {
   const body = await readJson(c.req);
+  if (uniauthEnabled(c.env)) return registerAtUniauth(c, body);
   await assertChallenge(c, body.cf_turnstile_response);
   const fields: Record<string, string[]> = {};
 
@@ -278,6 +279,12 @@ accountRoutes.post('/register', rateLimit('register', RATES.register), async (c)
  */
 accountRoutes.post('/register/resend', rateLimit('register-resend', RATES.login), async (c) => {
   const { email: raw, password } = await readJson(c.req);
+  if (uniauthEnabled(c.env)) {
+    // Registering again with the same address and password mails a fresh link (UniAuth answers the same either way).
+    if (typeof raw !== 'string' || typeof password !== 'string') apiError(400, 'auth.errValidation');
+    await registerAtUniauth(c, { email: raw, password });
+    return c.json({ code: 'auth.activationResent' });
+  }
   if (!raw || typeof raw !== 'string' || !password || typeof password !== 'string') apiError(400, 'auth.errValidation');
   const email = raw.trim().toLowerCase();
   const user = await getUserByEmail(c.env, email);
@@ -321,6 +328,8 @@ accountRoutes.post('/register/resend', rateLimit('register-resend', RATES.login)
  * password. A wrong password leaves the link usable for another try.
  */
 accountRoutes.post('/verify-registration', rateLimit('activate', RATES.login), async (c) => {
+  // Activation links come from UniAuth and open its own page (/account/verify-email).
+  if (uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
   const { token, password, id } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   const record = await ott.read(c.env, ott.REGISTER, token, id);
@@ -929,6 +938,25 @@ accountRoutes.post('/school-requests', authMiddleware(), rateLimit('school-reque
 // Sign-in, tokens, sign-out
 // ---------------------------------------------------------------------------
 
+/** Registration at UniAuth: the account lives there, the mail link opens its page, and UniBooks' own row appears at the first sign-in. */
+async function registerAtUniauth(c: C, body: Record<string, unknown>) {
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!email || !password) fieldErrors({ [email ? 'password' : 'email']: ['auth.errFillEmailPassword'] });
+  const names = ['first_name', 'last_name'].map((k) => (typeof body[k] === 'string' ? (body[k] as string).trim() : '')).filter(Boolean);
+  const challenge = body.cf_turnstile_response;
+  unwrapAuth(
+    await c.env.AUTH!.register({
+      email,
+      password,
+      displayName: (names.join(' ') || email.split('@')[0] || 'UniBooks').slice(0, 50),
+      turnstileToken: typeof challenge === 'string' ? challenge : undefined,
+      clientIp: c.req.header('CF-Connecting-IP'),
+    }),
+  );
+  return c.json({ code: 'auth.registerSuccess' }, 201);
+}
+
 accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
   const { email, password, cf_turnstile_response: challenge } = await readJson(c.req);
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
@@ -1318,6 +1346,18 @@ accountRoutes.delete('/passkeys/:id', authMiddleware(), requireRecentSignIn(), a
 accountRoutes.post('/password', authMiddleware(), rateLimit('password_change', RATES.passwordChange), async (c) => {
   const user = await currentUser(c);
   const { old_password: oldPassword, new_password: newPassword } = await readJson(c.req);
+  if (uniauthEnabled(c.env)) {
+    if (typeof oldPassword !== 'string' || typeof newPassword !== 'string' || !oldPassword || !newPassword) {
+      apiError(400, 'common.errValidation');
+    }
+    const r = await c.env.AUTH!.changePassword({ userId: user.id, currentPassword: oldPassword, newPassword });
+    if (!r.ok && r.code === 'auth.errInvalidCredentials') fieldErrors({ old_password: ['auth.errInvalidPassword'] });
+    unwrapAuth(r);
+    // Every other session ends; this device gets a fresh pair, as with the local password.
+    await revokeAllTokensForUser(c.env, user.id);
+    setSession(c, await issueTokens(c.env, user.id));
+    return c.json({ code: 'acct.passwordUpdated' });
+  }
   // Changes an existing password only. A Google-only account stays without
   // one: there is nothing to guess, and a session alone must not add a way in.
   if (!user.passwordHash) apiError(400, 'acct.errPasswordlessAccount');
@@ -1353,6 +1393,17 @@ accountRoutes.post('/password/remove', authMiddleware(), rateLimit('password_cha
 accountRoutes.post('/password/reset/request', rateLimit('password-reset-request', RATES.passwordResetRequest), async (c) => {
   const { email: raw, cf_turnstile_response: challenge } = await readJson(c.req);
   if (!raw || typeof raw !== 'string') apiError(400, 'common.errValidation');
+  if (uniauthEnabled(c.env)) {
+    // UniAuth mails the link (to its own page) and answers the same whether or not the address exists.
+    unwrapAuth(
+      await c.env.AUTH!.requestPasswordReset({
+        email: raw,
+        turnstileToken: typeof challenge === 'string' ? challenge : undefined,
+        clientIp: c.req.header('CF-Connecting-IP'),
+      }),
+    );
+    return c.json({ code: 'acct.passwordResetSent' });
+  }
   await assertChallenge(c, challenge);
   const email = raw.trim();
   const sent = { code: 'acct.passwordResetSent' };
@@ -1381,6 +1432,8 @@ accountRoutes.post('/password/reset/request', rateLimit('password-reset-request'
 });
 
 accountRoutes.post('/password/reset/confirm', async (c) => {
+  // Reset links come from UniAuth and open its own page (/account/reset-password).
+  if (uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
   const { token, new_password: newPassword } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   if (!newPassword || typeof newPassword !== 'string') apiError(400, 'common.errValidation');
