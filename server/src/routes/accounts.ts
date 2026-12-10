@@ -944,7 +944,7 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
         clientIp: c.req.header('CF-Connecting-IP'),
       }),
     );
-    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user));
+    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user), false, exchange.consentsRequired);
   }
   // Per account too, not only per IP: a password guessed from many IPs.
   // Only wrong passwords count, so the owner's own sign-ins never use it up.
@@ -1004,17 +1004,46 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
 });
 
 /** The end of a sign-in UniAuth accepted: UniBooks' own ban check, second factor and session. */
-async function finishUniauthSignIn(c: C, user: Awaited<ReturnType<typeof mirrorUser>>, withRegion = false) {
+async function finishUniauthSignIn(
+  c: C,
+  user: Awaited<ReturnType<typeof mirrorUser>>,
+  withRegion = false,
+  consentsRequired: readonly string[] = [],
+) {
   if (accountDisabled(user)) apiError(403, 'auth.errAccountDisabled');
   const second = await beginSecondFactor(c, user);
   if (second) return second;
   setSession(c, await issueTokens(c.env, user.id));
   await touchLastLogin(c.env, user.id);
-  if (!withRegion) return c.json({ code: 'auth.loginSuccess', user_id: user.id });
+  // Terms the person has not accepted at UniAuth: the app shows them (GET/POST /auth/terms) before going on.
+  const terms = consentsRequired.length > 0 ? { terms_required: consentsRequired } : {};
+  if (!withRegion) return c.json({ code: 'auth.loginSuccess', user_id: user.id, ...terms });
   const region = await getRegion(c);
   const isVerified = region ? await isVerifiedIn(c.env, user.id, region.code) : false;
-  return c.json({ code: 'auth.loginSuccess', user_id: user.id, user: { is_verified: isVerified } });
+  return c.json({ code: 'auth.loginSuccess', user_id: user.id, user: { is_verified: isVerified }, ...terms });
 }
+
+// Terms of the CycleUni account and of UniBooks live at UniAuth (AUTH_BACKEND=uniauth). The app shows them after a
+// sign-in that answered `terms_required`, then posts the versions it showed; an outdated version is a 409.
+accountRoutes.get('/terms', authMiddleware(), async (c) => {
+  if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  const { documents } = unwrapAuth(await c.env.AUTH!.getTerms());
+  const check = unwrapAuth(await c.env.AUTH!.checkSession({ userId: c.get('user')!.id }));
+  return c.json({ documents, outdated: check.consentsOutdated });
+});
+
+accountRoutes.post('/terms', authMiddleware(), rateLimit('terms', RATES.passwordChange), async (c) => {
+  if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  const { documents } = await readJson(c.req);
+  if (!Array.isArray(documents) || documents.length === 0 || documents.length > 3) apiError(400, 'auth.errValidation');
+  const list = documents.map((d: unknown) => {
+    const { document, version } = (d ?? {}) as { document?: unknown; version?: unknown };
+    if (typeof document !== 'string' || typeof version !== 'string') apiError(400, 'auth.errValidation');
+    return { document, version };
+  });
+  const r = unwrapAuth(await c.env.AUTH!.acceptConsents({ userId: c.get('user')!.id, documents: list }));
+  return c.json({ code: 'auth.termsAccepted', missing: r.missing });
+});
 
 async function setPassword(c: C, userId: string, password: string): Promise<void> {
   const passwordHash = await hashPassword(password);
@@ -1048,7 +1077,7 @@ accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
       }),
     );
     const mirrored = await mirrorUser(c.env, exchange.user);
-    return finishUniauthSignIn(c, mirrored, true);
+    return finishUniauthSignIn(c, mirrored, true, exchange.consentsRequired);
   }
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId) {

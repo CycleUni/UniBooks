@@ -30,6 +30,8 @@ export interface UniAuthSessionCheck {
 
 export interface UniAuthExchange {
   user: UniAuthUser;
+  /** Documents the person still has to accept for this product (empty: all accepted at their current versions). */
+  consentsRequired?: string[];
   [key: string]: unknown;
 }
 
@@ -54,6 +56,11 @@ export interface UniAuthRpc {
   exchangeCode(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
   checkSession(input: { userId: string; tokenVersion?: number }): Promise<UniAuthResult<UniAuthSessionCheck>>;
   getProfiles(input: { userIds: string[] }): Promise<UniAuthResult<Record<string, unknown>>>;
+  getTerms(): Promise<UniAuthResult<{ documents: { document: string; version: string }[] }>>;
+  acceptConsents(input: {
+    userId: string;
+    documents: { document: string; version: string }[];
+  }): Promise<UniAuthResult<{ missing: string[] }>>;
   ackMerge(input: { requestId: string; ok: boolean; reason?: string | undefined }): Promise<UniAuthResult<{ status: string }>>;
   resolveUsername(input: { username: string }): Promise<UniAuthResult<{ userId: string } | null>>;
 }

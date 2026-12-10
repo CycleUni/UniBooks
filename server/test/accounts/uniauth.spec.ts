@@ -1,9 +1,9 @@
 import { env } from 'cloudflare:workers';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import type { UniAuthRpc, UniAuthUser } from '../../src/lib/uniauth';
-import { createUser, seedReference } from './helpers';
+import { createUser, seedReference, sessionOf } from './helpers';
 
 const au = (over: Partial<UniAuthUser> = {}): UniAuthUser => ({
   id: 'ua-books-1',
@@ -93,5 +93,58 @@ describe('AUTH_BACKEND=uniauth', () => {
     const res = await post('/api/v1/auth/login', creds, { ...f.env, AUTH_BACKEND: 'local' });
     expect(f.sent).toHaveLength(0);
     expect(res.status).toBe(401);
+  });
+
+  it('terms: a sign-in lists what is missing; the app reads and accepts them through /auth/terms', async () => {
+    const getTerms = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        documents: [
+          { document: 'cycleuni', version: 'v1' },
+          { document: 'unibooks', version: 'v1' },
+        ],
+      },
+    });
+    const acceptConsents = vi.fn().mockResolvedValue({ ok: true, data: { missing: [] } });
+    const checkSession = vi.fn().mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: 0, consentsOutdated: true } });
+    const f = fake({
+      ok: true,
+      data: { user: au({ id: 'ua-terms', email: 'terms@example.com' }), consentsRequired: ['cycleuni', 'unibooks'] },
+    });
+    const e = { ...f.env, AUTH: { ...f.env.AUTH, getTerms, acceptConsents, checkSession } as unknown as UniAuthRpc };
+    const res = await post('/api/v1/auth/login', { ...creds, email: 'terms@example.com' }, e);
+    expect(await res.json()).toEqual({ code: 'auth.loginSuccess', user_id: 'ua-terms', terms_required: ['cycleuni', 'unibooks'] });
+    const { access } = sessionOf(res);
+
+    const ctx = createExecutionContext();
+    const auth = { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' };
+    const read = await app.request('http://x/api/v1/auth/terms', { headers: auth }, e, ctx);
+    expect(await read.json()).toMatchObject({
+      outdated: true,
+      documents: [
+        { document: 'cycleuni', version: 'v1' },
+        { document: 'unibooks', version: 'v1' },
+      ],
+    });
+    const documents = [
+      { document: 'cycleuni', version: 'v1' },
+      { document: 'unibooks', version: 'v1' },
+    ];
+    const accept = await app.request(
+      'http://x/api/v1/auth/terms',
+      { method: 'POST', headers: auth, body: JSON.stringify({ documents }) },
+      e,
+      ctx,
+    );
+    expect(accept.status).toBe(200);
+    expect(acceptConsents).toHaveBeenCalledWith({ userId: 'ua-terms', documents });
+    await waitOnExecutionContext(ctx);
+    const local = await app.request(
+      'http://x/api/v1/auth/terms',
+      { headers: auth },
+      { ...env, AUTH_BACKEND: 'local' },
+      createExecutionContext(),
+    );
+    expect(local.status).toBe(404);
   });
 });
