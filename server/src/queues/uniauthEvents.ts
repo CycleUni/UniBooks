@@ -6,12 +6,14 @@ import { mergeAccounts } from '../services/accounts/merge';
 import { markSchoolFresh, syncSchoolMirror } from '../services/accounts/schoolData';
 import { uniauthEnabled } from '../services/accounts/uniauth';
 import { dropStaffCache } from '../services/accounts/staffAuthority';
+import { dropStanding } from '../services/accounts/uniauthStanding';
 
 /**
  * UNIAUTH_EVENTS consumer (UniAuth docs/02-rpc-api.md §5). Delivery is at-least-once, so each eventId is handled once
  * (KV mark, 2 days). A failure retries the message; the mark is written only after success.
  *   account.deleted : the person deleted the CycleUni account → empty the row like a self-deletion.
- *   account.locked  : UniAuth locked it → end every session here; the next sign-in goes through UniAuth and is refused.
+ *   account.locked  : UniAuth locked it → end every refresh token and forget the cached checkSession answer; the next request
+ *                     asks UniAuth again (services/accounts/uniauthStanding.ts) and the next sign-in is refused there.
  *   account.merged  : move this product's data from one account to the other (services/accounts/merge.ts), then ack
  *                     ok:true; when a rule refuses it, ack ok:false with the reason and UniAuth keeps both.
  *   school.verified / school.verification_revoked / school.declared / school.student_id_decided : the person's school
@@ -48,10 +50,13 @@ async function apply(event: UniAuthEventMessage, env: Env): Promise<void> {
       return;
     case 'account.deleted':
       dropStaffCache(event.userId);
+      dropStanding(event.userId);
       if (await getUser(env, event.userId)) await deleteAccount(env, event.userId);
+      await revokeAllTokensForUser(env, event.userId);
       return;
     case 'account.locked':
       dropStaffCache(event.userId);
+      dropStanding(event.userId);
       await revokeAllTokensForUser(env, event.userId);
       return;
     case 'account.merged':

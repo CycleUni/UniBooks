@@ -5,6 +5,7 @@ import { apiError } from '../../lib/http';
 import { InvalidTokenError, signToken, verifyToken } from '../../lib/jwt';
 import { newHexId } from '../../lib/uuid';
 import { nowIso } from '../../lib/time';
+import { uniauthStanding } from './uniauthStanding';
 
 /**
  * The refresh-token whitelist, one refresh_tokens row per jti.
@@ -203,6 +204,11 @@ export async function rotateRefreshToken(env: Env, raw: string): Promise<TokenPa
   if (!user) apiError(401, 'auth.errInvalidToken');
   if (!user.isActive || user.isBanned) {
     await verifyAndRevokeRefreshToken(env, jti, userId);
+    apiError(403, 'auth.errAccountDisabled');
+  }
+  // UniAuth's lock or deletion (cached ≤ 60 s, fail open): no new pair, and no more refreshing from this family.
+  if ((await uniauthStanding(env, userId)).denied) {
+    await revokeAllTokensForUser(env, userId);
     apiError(403, 'auth.errAccountDisabled');
   }
 

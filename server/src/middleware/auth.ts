@@ -8,6 +8,8 @@ import { verifyToken, InvalidTokenError } from '../lib/jwt';
 import { apiError } from '../lib/http';
 import { uniauthEnabled } from '../services/accounts/uniauth';
 import { effectiveStaff } from '../services/accounts/staffAuthority';
+import { _resetStandingCache, uniauthStanding } from '../services/accounts/uniauthStanding';
+import { revokeAllTokensForUser } from '../services/accounts/tokens';
 
 /**
  * Resolve the access token to a *current* user row. The token carries only
@@ -142,19 +144,12 @@ function setUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], { authTime, ...use
  * client redirecting. Never blocked: GET/POST /auth/terms (to accept), GET /auth/me (the client needs the profile),
  * /auth/logout and /auth/config (neither uses authMiddleware, listed for clarity). Public routes are untouched.
  *
- * Cost: only "terms are accepted" is remembered, per user per isolate for TERMS_OK_TTL_MS, so a steady user costs
- * one checkSession RPC a minute per isolate. "Outdated" is never remembered, so accepting takes effect on the very
- * next request (in every isolate); a newly published version blocks within the TTL. If UniAuth cannot answer (an
- * RPC error or an exception) the request goes through (fail open, console.warn) and nothing is remembered: an
- * outage must not lock everybody out of UniBooks, and the next request asks again.
+ * Cost and failure behaviour: see services/accounts/uniauthStanding.ts (one cached checkSession a minute per user per
+ * isolate, shared with the lock check; "outdated" is never remembered; fail open when UniAuth cannot answer).
  */
-const TERMS_OK_TTL_MS = 60_000;
-const MAX_TERMS_ENTRIES = 10_000;
-const termsOk = new Map<string, number>();
-
 /** For unit tests. */
 export function _resetTermsCache(): void {
-  termsOk.clear();
+  _resetStandingCache();
 }
 
 function termsExempt(c: Context<AppEnv>): boolean {
@@ -165,32 +160,20 @@ function termsExempt(c: Context<AppEnv>): boolean {
   return /\/auth\/(logout|config)$/.test(path);
 }
 
-async function assertTermsAccepted(c: Context<AppEnv>, userId: string): Promise<void> {
+async function assertTermsAccepted(c: Context<AppEnv>, standing: { consentsOutdated: boolean }): Promise<void> {
   if (!uniauthEnabled(c.env) || !c.env.AUTH || termsExempt(c)) return;
-  const now = Date.now();
-  const until = termsOk.get(userId);
-  if (until !== undefined && until > now) return;
-  let outdated = false;
-  try {
-    const r = await c.env.AUTH.checkSession({ userId });
-    if (!r.ok) {
-      console.warn('[terms-gate] checkSession refused, letting the request through', r.code, r.status);
-      return;
-    }
-    outdated = r.data.consentsOutdated === true;
-  } catch (e) {
-    console.warn('[terms-gate] checkSession failed, letting the request through', e);
-    return;
-  }
-  if (outdated) {
-    termsOk.delete(userId);
-    apiError(403, 'auth.errTermsRequired');
-  }
-  if (termsOk.size >= MAX_TERMS_ENTRIES) {
-    for (const [id, t] of termsOk) if (t <= now) termsOk.delete(id);
-    if (termsOk.size >= MAX_TERMS_ENTRIES) termsOk.clear();
-  }
-  termsOk.set(userId, now + TERMS_OK_TTL_MS);
+  if (standing.consentsOutdated) apiError(403, 'auth.errTermsRequired');
+}
+
+/**
+ * UniAuth's own verdict (lock, deletion), through the cached uniauthStanding: access tokens of a locked account stop
+ * working within STANDING_TTL_MS. Its refresh tokens are ended here too, so the client's refresh finds nothing.
+ * Returns the standing; `denied` is for the caller to turn into a 401 (required auth) or anonymous (optional auth).
+ */
+async function standingOf(c: Context<AppEnv>, userId: string) {
+  const standing = await uniauthStanding(c.env, userId);
+  if (standing.denied) await revokeAllTokensForUser(c.env, userId);
+  return standing;
 }
 
 /** 401 {"error":{"code":"auth.errNotLoggedIn"}} without a valid access token. */
@@ -198,7 +181,9 @@ export const authMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) =
   const token = accessTokenFrom(c);
   const user = token ? await resolveUser(c, token) : null;
   if (!user) apiError(401, 'auth.errNotLoggedIn');
-  await assertTermsAccepted(c, user.id);
+  const standing = await standingOf(c, user.id);
+  if (standing.denied) apiError(401, 'auth.errAccountDisabled');
+  await assertTermsAccepted(c, standing);
   setUser(c, user);
   await next();
 };
@@ -207,7 +192,7 @@ export const authMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) =
 export const optionalAuthMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   const token = accessTokenFrom(c);
   const user = token ? await resolveUser(c, token) : null;
-  if (user) setUser(c, user);
+  if (user && !(await standingOf(c, user.id)).denied) setUser(c, user);
   await next();
 };
 
