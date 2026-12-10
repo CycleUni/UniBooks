@@ -1,4 +1,5 @@
-import { Injectable, Inject, PLATFORM_ID } from '@angular/core';
+import { Injectable, Inject, Injector, PLATFORM_ID } from '@angular/core';
+import { Router } from '@angular/router';
 import {
   HttpInterceptor,
   HttpRequest,
@@ -18,6 +19,8 @@ import { catchError, switchMap } from 'rxjs/operators';
 import { isPlatformBrowser } from '@angular/common';
 import { AuthStore, hasAccessHint, hasSessionHint } from './auth.store';
 import { SessionRefreshService } from './session-refresh.service';
+import { RegionService } from './region.service';
+import { regionUrlTree } from './region-path';
 import { environment } from '../../environments/environment';
 
 /**
@@ -36,6 +39,7 @@ export class AuthInterceptor implements HttpInterceptor {
   constructor(
     private authStore: AuthStore,
     private sessionRefresh: SessionRefreshService,
+    private injector: Injector,
     @Inject(PLATFORM_ID) private platformId: Object,
   ) {}
 
@@ -63,9 +67,34 @@ export class AuthInterceptor implements HttpInterceptor {
         if (error instanceof HttpErrorResponse && error.status === 401 && shouldHandle401) {
           return this.refreshAndRetry(request, next, error);
         }
+        if (error instanceof HttpErrorResponse && isPlatformBrowser(this.platformId) && this.isTermsRequired(request, error)) {
+          this.sendToTerms();
+        }
         return throwError(() => error);
       }),
     );
+  }
+
+  /** 403 auth.errTermsRequired: the server blocks a signed-in user whose terms at UniAuth are outdated. */
+  private isTermsRequired(request: HttpRequest<any>, error: HttpErrorResponse): boolean {
+    return (
+      error.status === 403 &&
+      error.error?.error?.code === 'auth.errTermsRequired' &&
+      !request.url.includes('/auth/terms')
+    );
+  }
+
+  private redirectingToTerms = false;
+
+  /** To /terms with the current page as returnUrl: once (not while already there or on the way), so no loop. */
+  private sendToTerms(): void {
+    this.authStore.termsPending.set(true);
+    const router = this.injector.get(Router);
+    const path = router.url.split(/[?#]/)[0];
+    if (this.redirectingToTerms || /\/terms\/?$/.test(path)) return;
+    this.redirectingToTerms = true;
+    const tree = regionUrlTree(router, this.injector.get(RegionService), ['/terms'], { queryParams: { returnUrl: router.url } });
+    router.navigateByUrl(tree).finally(() => (this.redirectingToTerms = false));
   }
 
   /** Endpoints whose 401 means "wrong credentials", not "session expired". */

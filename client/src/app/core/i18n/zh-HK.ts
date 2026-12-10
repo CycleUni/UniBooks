@@ -294,6 +294,7 @@ export const zhHK: Record<string, string> = {
   'auth.errNotLoggedIn': '登入後才能進行此操作',
   'auth.errPasskeyChallenge': '通行密匙請求已過期或無效，請再試一次。',
   'auth.errPasskeyRegistration': '未能登記通行密匙，請再試一次。',
+  'auth.errTermsRequired': '請先同意更新咗嘅條款，先可以繼續使用。',
   'auth.errReauthRequired': '為咗保障你嘅帳戶，做呢個更改之前請重新登入。',
   'auth.errPasskeyLogin': '未能用通行密匙登入，請檢查後再試多次。',
   'auth.errPasskeyNotFound': '搵唔到呢個通行密匙。',

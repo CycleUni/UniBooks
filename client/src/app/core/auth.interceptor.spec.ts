@@ -43,6 +43,7 @@ describe('AuthInterceptor refresh refusal', () => {
         { path: '', component: StubPage },
         { path: 'login', component: StubPage },
         { path: 'account', canActivate: [authGuard], component: StubPage },
+        { path: 'terms', component: StubPage },
       ],
     },
   ];
@@ -475,6 +476,44 @@ describe('AuthInterceptor refresh refusal', () => {
 
       expect(httpMock.match(REFRESH_URL)).toEqual([]);
       expect(store.isAuthenticated()).toBe(false);
+      drain();
+    });
+  });
+
+  describe('403 auth.errTermsRequired', () => {
+    const TERMS_REQUIRED = { status: 403, statusText: 'Forbidden' };
+    const body = { error: { code: 'auth.errTermsRequired' } };
+
+    it('sets termsPending and goes to /terms with the current page as returnUrl, once', async () => {
+      setSessionHint();
+      build();
+      await router.navigateByUrl('/tw/account');
+      http.get('/listings').subscribe({ error: () => {} });
+      http.get('/listings').subscribe({ error: () => {} });
+      httpMock.match(listings).forEach(r => r.flush(body, TERMS_REQUIRED));
+      await settle();
+      await settle();
+      expect(store.termsPending()).toBe(true);
+      expect(router.url).toBe('/tw/terms?returnUrl=%2Ftw%2Faccount');
+      // Already on /terms: another blocked call does not navigate again.
+      const nav = vi.spyOn(router, 'navigateByUrl');
+      http.get('/listings').subscribe({ error: () => {} });
+      httpMock.expectOne(listings).flush(body, TERMS_REQUIRED);
+      await settle();
+      expect(nav).not.toHaveBeenCalled();
+      drain();
+    });
+
+    it('does not react to the /auth/terms requests themselves', async () => {
+      setSessionHint();
+      build();
+      await router.navigateByUrl('/tw/account');
+      const nav = vi.spyOn(router, 'navigateByUrl');
+      http.get('/auth/terms').subscribe({ error: () => {} });
+      httpMock.expectOne(r => r.url.endsWith('/auth/terms')).flush(body, TERMS_REQUIRED);
+      await settle();
+      expect(nav).not.toHaveBeenCalled();
+      expect(store.termsPending()).toBe(false);
       drain();
     });
   });

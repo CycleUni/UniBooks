@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import { signToken } from '../../src/lib/jwt';
 import type { UniAuthRpc, UniAuthUser } from '../../src/lib/uniauth';
+import { _resetTermsCache } from '../../src/middleware/auth';
 import { createUser, login, seedReference, sessionOf } from './helpers';
 
 const au = (over: Partial<UniAuthUser> = {}): UniAuthUser => ({
@@ -157,6 +158,87 @@ describe('AUTH_BACKEND=uniauth', () => {
       createExecutionContext(),
     );
     expect(local.status).toBe(404);
+  });
+
+  describe('terms gate (consents outdated at UniAuth)', () => {
+    async function setup(id: string, checkSession: ReturnType<typeof vi.fn>) {
+      _resetTermsCache();
+      const acceptConsents = vi.fn().mockResolvedValue({ ok: true, data: { missing: [] } });
+      const getTerms = vi.fn().mockResolvedValue({ ok: true, data: { documents: [{ document: 'unibooks', version: 'v2' }] } });
+      const f = fake({ ok: true, data: { user: au({ id, email: `${id}@example.com` }) } });
+      const e = { ...f.env, AUTH: { ...f.env.AUTH, getTerms, acceptConsents, checkSession } as unknown as UniAuthRpc };
+      const login = await post('/api/v1/auth/login', { ...creds, email: `${id}@example.com` }, e);
+      const { access } = sessionOf(login);
+      const headers = { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' };
+      const call = async (path: string, method = 'GET', body?: unknown, over: typeof env = e as typeof env) => {
+        const ctx = createExecutionContext();
+        const res = await app.request(
+          `http://x/api/v1${path}`,
+          { method, headers, body: body === undefined ? undefined : JSON.stringify(body) },
+          over,
+          ctx,
+        );
+        await waitOnExecutionContext(ctx);
+        return res;
+      };
+      return { e, call, acceptConsents, checkSession };
+    }
+    const check = (consentsOutdated: boolean) => ({ ok: true, data: { status: 'ok', tokenVersion: 0, consentsOutdated } });
+
+    it('blocks a normal authenticated route with 403, but not the allow-list; accepting unblocks at once', async () => {
+      const checkSession = vi.fn().mockResolvedValue(check(true));
+      const t = await setup('ua-gate-1', checkSession);
+      const blocked = await t.call('/auth/me/notifications');
+      expect(blocked.status).toBe(403);
+      expect(await blocked.json()).toEqual({ error: { code: 'auth.errTermsRequired' } });
+      expect((await t.call('/auth/me', 'PATCH', { name: 'x' })).status).toBe(403);
+      expect((await t.call('/auth/me')).status).toBe(200);
+      expect((await t.call('/auth/terms')).status).toBe(200);
+      expect((await t.call('/auth/config')).status).toBe(200);
+      expect((await t.call('/auth/logout', 'POST', {})).status).toBe(200);
+      // Outdated is never cached: once UniAuth says accepted, the next request passes.
+      const documents = [{ document: 'unibooks', version: 'v2' }];
+      checkSession.mockResolvedValue(check(false));
+      const accept = await t.call('/auth/terms', 'POST', { documents });
+      expect(accept.status).toBe(200);
+      expect((await t.call('/auth/me/notifications')).status).toBe(200);
+    });
+
+    it('remembers "accepted" briefly: one RPC for repeated requests', async () => {
+      const checkSession = vi.fn().mockResolvedValue(check(false));
+      const t = await setup('ua-gate-2', checkSession);
+      for (let i = 0; i < 3; i++) expect((await t.call('/auth/me/notifications')).status).toBe(200);
+      expect(checkSession).toHaveBeenCalledTimes(1);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61_000 });
+      try {
+        expect((await t.call('/auth/me/notifications')).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(checkSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('a UniAuth failure fails open and is not cached', async () => {
+      const checkSession = vi.fn().mockResolvedValue({ ok: false, code: 'auth.errUnavailable', status: 503 });
+      const t = await setup('ua-gate-3', checkSession);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect((await t.call('/auth/me/notifications')).status).toBe(200);
+      checkSession.mockRejectedValue(new Error('rpc down'));
+      expect((await t.call('/auth/me/notifications')).status).toBe(200);
+      expect(checkSession).toHaveBeenCalledTimes(2);
+      checkSession.mockResolvedValue(check(true));
+      expect((await t.call('/auth/me/notifications')).status).toBe(403);
+      warn.mockRestore();
+    });
+
+    it('local mode never asks UniAuth', async () => {
+      const checkSession = vi.fn().mockResolvedValue(check(true));
+      const t = await setup('ua-gate-4', checkSession);
+      checkSession.mockClear();
+      const local = { ...t.e, AUTH_BACKEND: 'local' } as typeof env;
+      expect((await t.call('/auth/me/notifications', 'GET', undefined, local)).status).toBe(200);
+      expect(checkSession).not.toHaveBeenCalled();
+    });
   });
 
   it('register, resend and reset requests go to UniAuth; no local row is made and the local link routes are closed', async () => {
