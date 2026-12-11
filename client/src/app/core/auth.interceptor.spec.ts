@@ -480,6 +480,21 @@ describe('AuthInterceptor refresh refusal', () => {
     });
   });
 
+  describe('403 auth.errAccountDisabled with a restriction', () => {
+    it('keeps the restriction for the sign-in page, ends the session and goes to /login', async () => {
+      setSessionHint();
+      build();
+      await router.navigateByUrl('/tw/account');
+      (store as any)._isAuthenticated.set(true);
+      const restriction = { kind: 'ban', reasonCode: 'spam', publicNote: null, expiresAt: null, appealUrl: null };
+      http.get('/listings').subscribe({ error: () => {} });
+      httpMock.expectOne(listings).flush({ error: { code: 'auth.errAccountDisabled', restriction } }, { status: 403, statusText: 'Forbidden' });
+      await settle();
+      expect(store.restriction()).toEqual(restriction);
+      drain();
+    });
+  });
+
   describe('403 auth.errTermsRequired', () => {
     const TERMS_REQUIRED = { status: 403, statusText: 'Forbidden' };
     const body = { error: { code: 'auth.errTermsRequired' } };

@@ -375,6 +375,7 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
       next: () => {
         this.isLoading = false;
         this.authIsError = false;
+        this.auth.restriction?.set(null);
         // The leave-effect navigates away, but a slow next page (its code
         // still downloading) left the button spinning until then.
         this.cdr.markForCheck();

@@ -8,7 +8,7 @@
  *        Makes `state`, a PKCE verifier and a `nonce`, keeps them in ONE signed short-lived cookie (no D1, no KV), and redirects to
  *        {UNIAUTH_AUTHORIZE_URL}?client_id=unibooks&redirect_uri=…&state=…&code_challenge=…&code_challenge_method=S256&nonce=…
  *   GET /auth/uniauth/callback?code&state
- *        Checks the cookie (signature, age, state), clears it (a second use finds nothing), redeems the code (exchangeCode), checks the
+ *        Checks the cookie (signature, age, state), clears it in the response, redeems the code (exchangeCode), checks the
  *        nonce came back, and signs in as any UniAuth sign-in does (mirror the person and their standing, ban check, session).
  *        Then redirects to `next`, or to /terms when UniAuth lists terms still to accept. Any failure redirects to
  *        /login?sso_error=<reason>: the page shows the text for it.
@@ -183,7 +183,8 @@ const sameText = (a: string, b: string): boolean => {
 /** GET /auth/uniauth/callback */
 export async function hostedCallback(c: C) {
   const pending = await open(c.env, getCookie(c, HOSTED_COOKIE));
-  // Used or not, the cookie ends here: a replayed callback finds nothing.
+  // Used or not, the response clears the cookie. The cookie is stateless, so a replay is stopped by UniAuth, whose authorization
+  // code is single-use, not by this cookie.
   deleteCookie(c, HOSTED_COOKIE, { path: '/', secure: true });
   if (!pending) return failure(c, 'state');
   const state = c.req.query('state') ?? '';

@@ -851,4 +851,55 @@ describe('AuthFormComponent', () => {
       });
     });
   });
+
+  describe('UniAuth restriction and the CycleUni page', () => {
+    const q = (sel: string) => fixture.nativeElement.querySelector(sel);
+    const restricted = { error: { error: { code: 'auth.errAccountRestricted', restriction: { kind: 'ban', reasonCode: 'spam', publicNote: 'Selling spam.', expiresAt: null, appealUrl: 'https://cycleuni.com/appeal' } } } };
+
+    it('shows the restriction lines and the appeal link when sign-in is refused', () => {
+      mockAuth.login = vi.fn().mockReturnValue(throwError(() => restricted));
+      build('login');
+      component.email = 'a@b.c';
+      component.password = 'pw';
+      component.onLogin();
+      fixture.detectChanges();
+      const notice = q('.restriction-notice');
+      expect(notice.textContent).toContain('auth.restriction.kind.ban');
+      expect(notice.textContent).toContain('auth.restriction.reason.other');
+      expect(notice.querySelector('a').getAttribute('href')).toBe('https://cycleuni.com/appeal');
+    });
+
+    it('shows the notice for a session the server just ended (the store holds it), and clears it on a good sign-in', () => {
+      mockAuth.restriction = signal({ kind: 'suspension', reasonCode: 'tos', publicNote: null, expiresAt: null, appealUrl: null });
+      build('login');
+      expect(q('.restriction-notice').textContent).toContain('auth.restriction.kind.suspension');
+      component.email = 'a@b.c';
+      component.password = 'pw';
+      component.onLogin();
+      expect(mockAuth.restriction()).toBeNull();
+    });
+
+    it('reads ?sso_error= and shows its text', () => {
+      queryParams['sso_error'] = 'denied';
+      mockAuth.restriction = signal(null);
+      TestBed.overrideProvider(I18nService, {
+        useValue: { t: (k: string) => k, tOrNull: (k: string) => (k === 'auth.ssoError.denied' ? 'cancelled text' : null), lang: signal('en') },
+      });
+      build('login');
+      expect(q('#auth-msg').textContent).toContain('cancelled text');
+    });
+
+    it('offers "Sign in with CycleUni" after auth.errSecondFactorRequired, with the passkey requirement and next', () => {
+      queryParams['returnUrl'] = '/tw/sell';
+      mockAuth.login = vi.fn().mockReturnValue(throwError(() => ({ error: { error: { code: 'auth.errSecondFactorRequired' } } })));
+      build('login');
+      expect(q('.cycleuni-signin')).toBeNull();
+      component.email = 'a@b.c';
+      component.password = 'pw';
+      component.onLogin();
+      fixture.detectChanges();
+      const href = q('.cycleuni-signin').getAttribute('href');
+      expect(href).toBe('/api/v1/auth/uniauth/start?next=%2Ftw%2Fsell&require=passkey');
+    });
+  });
 });
