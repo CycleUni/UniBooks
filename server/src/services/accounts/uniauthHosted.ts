@@ -208,5 +208,5 @@ export async function hostedCallback(c: C) {
   if (outcome === 'disabled') return failure(c, 'disabled');
   if (outcome === 'second_factor') return failure(c, 'second_factor');
   const terms = r.data.consentsRequired ?? [];
-  return redirectTo(c, terms.length > 0 ? `/terms?next=${encodeURIComponent(pending.x)}` : pending.x);
+  return redirectTo(c, terms.length > 0 ? `/terms?returnUrl=${encodeURIComponent(pending.x)}` : pending.x);
 }

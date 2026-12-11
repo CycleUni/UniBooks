@@ -191,7 +191,7 @@ describe('GET /auth/uniauth/callback', () => {
     const s = await start(e, '?next=/sell%3Fa%3D1');
     nonceRef.value = s.loc.searchParams.get('nonce')!;
     const res = await go(e, s.cookie.value, { code: 'c', state: s.loc.searchParams.get('state')! });
-    expect(res.headers.get('Location')).toBe(`/terms?next=${encodeURIComponent('/sell?a=1')}`);
+    expect(res.headers.get('Location')).toBe(`/terms?returnUrl=${encodeURIComponent('/sell?a=1')}`);
   });
 
   it('a person banned here is refused after UniAuth accepted them', async () => {
