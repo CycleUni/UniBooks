@@ -26,6 +26,11 @@
         {{ (isLoading || passkeyVerifying ? 'auth.loggingIn' : awaitingChallenge ? 'auth.verifyingChallenge' : 'auth.login') | t }}
       </ui-button>
 
+      <div *ngIf="showCycleUniSignIn" class="msg-action">
+        <p class="auth-hint">{{ 'auth.signInCycleUniHint' | t }}</p>
+        <a class="cycleuni-signin" [href]="cycleUniSignInUrl">{{ 'auth.signInCycleUni' | t }}</a>
+      </div>
+
       <ng-container *ngTemplateOutlet="googleTpl"></ng-container>
 
       <div class="auth-toggle">
@@ -112,6 +117,10 @@
     </ng-template>
 
     <ng-template #messageTpl>
+      <div *ngIf="mode === 'login' && restriction" class="inline-msg error restriction-notice" role="alert">
+        <p *ngFor="let line of restrictionText">{{ line }}</p>
+        <a *ngIf="restriction?.appealUrl" [href]="restriction?.appealUrl" target="_blank" rel="noopener noreferrer">{{ 'auth.restriction.appeal' | t }}</a>
+      </div>
       <div *ngIf="authMessage" [id]="MESSAGE_ID" class="inline-msg" [class.error]="authIsError || challengePrompting" [attr.role]="authIsError || challengePrompting ? 'alert' : 'status'">
         {{ authMessage }}
         <div *ngIf="mode === 'login' && canResendActivation" class="msg-action">

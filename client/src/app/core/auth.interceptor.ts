@@ -21,6 +21,7 @@ import { AuthStore, hasAccessHint, hasSessionHint } from './auth.store';
 import { SessionRefreshService } from './session-refresh.service';
 import { RegionService } from './region.service';
 import { regionUrlTree } from './region-path';
+import { restrictionOf } from './restriction.util';
 import { environment } from '../../environments/environment';
 
 /**
@@ -67,12 +68,34 @@ export class AuthInterceptor implements HttpInterceptor {
         if (error instanceof HttpErrorResponse && error.status === 401 && shouldHandle401) {
           return this.refreshAndRetry(request, next, error);
         }
+        if (error instanceof HttpErrorResponse && isPlatformBrowser(this.platformId) && this.isRestricted(error)) {
+          this.sendToLogin(error);
+        }
         if (error instanceof HttpErrorResponse && isPlatformBrowser(this.platformId) && this.isTermsRequired(request, error)) {
           this.sendToTerms();
         }
         return throwError(() => error);
       }),
     );
+  }
+
+  /** 403 auth.errAccountDisabled with a restriction: a sanction or security lock at UniAuth, applied while signed in. */
+  private isRestricted(error: HttpErrorResponse): boolean {
+    return (
+      (error.status === 403 || error.status === 401) &&
+      error.error?.error?.code === 'auth.errAccountDisabled' &&
+      restrictionOf(error) !== null &&
+      this.authStore.isAuthenticated()
+    );
+  }
+
+  /** The session ends and the sign-in page tells the person why (and where to appeal). */
+  private sendToLogin(error: HttpErrorResponse): void {
+    this.authStore.restriction.set(restrictionOf(error));
+    this.authStore.endSession(false);
+    const router = this.injector.get(Router);
+    if (/\/login\/?$/.test(router.url.split(/[?#]/)[0])) return;
+    router.navigateByUrl(regionUrlTree(router, this.injector.get(RegionService), ['/login']));
   }
 
   /** 403 auth.errTermsRequired: the server blocks a signed-in user whose terms at UniAuth are outdated. */

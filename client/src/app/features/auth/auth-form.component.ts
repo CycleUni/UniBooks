@@ -19,6 +19,8 @@ import { RegionService } from '../../core/region.service';
 import { TurnstileService } from '../../core/services/turnstile.service';
 import { isEventPath } from '../../core/event-path';
 import { LIMITS } from '../../core/limits';
+import { environment } from '../../../environments/environment';
+import { Restriction, restrictionLines, restrictionOf } from '../../core/restriction.util';
 
 /** The container Google's SDK renders its button into. A DOM id rather than a
  *  ViewChild because the SDK takes an element and writes an iframe into it —
@@ -216,10 +218,53 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     return (this.resendCooldownSeconds % 60).toString().padStart(2, '0');
   }
 
+  /** UniAuth's sanction or lock: from a refused sign-in, or from a session the server just ended. */
+  get restriction(): Restriction | null {
+    const fromError = this.loginErrorCode === 'auth.errAccountRestricted' ? restrictionOf(this.lastAuthError) : null;
+    return fromError ?? this.auth.restriction?.() ?? null;
+  }
+
+  get restrictionText(): string[] {
+    const r = this.restriction;
+    return r ? restrictionLines(r, this.i18n) : [];
+  }
+
+  /** Back from the CycleUni page without a session (?sso_error=state|denied|failed|second_factor|disabled). */
+  get ssoErrorCode(): string | null {
+    const code = this.route.snapshot.queryParamMap.get('sso_error');
+    return code && /^[a-z_]+$/.test(code) ? code : null;
+  }
+
+  private passkeyHosted = false;
+
+  /**
+   * The sign-in page on cycleuni.com runs the passkey ceremony on its own origin: offered when this browser cannot use
+   * Related Origin Requests, when the account must use a passkey (auth.errSecondFactorRequired, auth.errStaffPasskeyRequired),
+   * and after a hosted attempt that needs a second step.
+   */
+  get showCycleUniSignIn(): boolean {
+    const code = this.loginErrorCode;
+    return (
+      this.mode === 'login' &&
+      (this.passkeyHosted ||
+        code === 'auth.errSecondFactorRequired' ||
+        code === 'auth.errStaffPasskeyRequired' ||
+        this.ssoErrorCode === 'second_factor')
+    );
+  }
+
+  get cycleUniSignInUrl(): string {
+    const next = this.returnUrl && this.returnUrl.startsWith('/') ? this.returnUrl : '/';
+    return `${environment.backendUrl}/auth/uniauth/start?next=${encodeURIComponent(next)}&require=passkey`;
+  }
+
   get authMessage(): string {
     if (this.challengePrompting) return this.i18n.t('auth.challengePrompt');
     if (this.clientAuthError) return this.i18n.t(this.clientAuthError);
-    if (!this.lastAuthError) return '';
+    if (!this.lastAuthError) {
+      const sso = this.ssoErrorCode;
+      return sso ? (this.i18n.tOrNull('auth.ssoError.' + sso) ?? '') : '';
+    }
     const err = this.lastAuthError;
     if (this.lastAuthAction === 'login') {
       const code = err.error?.error?.code;
@@ -276,6 +321,15 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
   // so a handoff left in history.state would be read on the register page too.
   ngOnInit() {
     this.applyRegisterHandoff();
+    if (this.ssoErrorCode) this.authIsError = true;
+    if (typeof this.auth.passkeyAccess === 'function') {
+      void this.auth.passkeyAccess().then(a => {
+        if (a.state === 'hosted') {
+          this.passkeyHosted = true;
+          this.cdr.markForCheck();
+        }
+      });
+    }
     if (this.mode === 'login') {
       void this.initConditionalPasskey();
     }

@@ -1,4 +1,5 @@
 import { DestroyRef, Injectable, Injector, signal, inject, untracked, runInInjectionContext, effect } from '@angular/core';
+import { Restriction } from './restriction.util';
 import { sentry } from './sentry';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { tap, catchError, filter, take, finalize, shareReplay, switchMap } from 'rxjs/operators';
@@ -803,6 +804,8 @@ export class AuthStore {
    * sign-in, cleared once /terms has posted them; the sign-in pages send the person to /terms while it is set.
    */
   readonly termsPending = signal(false);
+  /** Set when the server refuses a signed-in person because of a UniAuth restriction (ban, suspension, security lock): the sign-in page shows it. */
+  readonly restriction = signal<Restriction | null>(null);
 
   private noteTerms(response: any): void {
     if (Array.isArray(response?.terms_required) && response.terms_required.length > 0) this.termsPending.set(true);
