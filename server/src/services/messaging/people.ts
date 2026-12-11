@@ -1,4 +1,6 @@
 import type { Env } from '../../env';
+import { restrictedNow } from '../accounts/restriction';
+import { mirrorMode } from '../accounts/standingMode';
 import { probeSchoolMirror } from '../accounts/schoolData';
 
 /**
@@ -18,6 +20,8 @@ export interface Person {
   publicAvatarUrl: string;
   isActive: boolean;
   isBanned: boolean;
+  /** UniAuth's platform restriction is in force (UA_STANDING=mirror only; services/accounts/restriction.ts). */
+  restricted: boolean;
   deleted: boolean;
   /** Role 'staff' or 'admin'. */
   isStaff: boolean;
@@ -55,6 +59,7 @@ export function toPerson(row: Row): Person {
     publicAvatarUrl: showAvatar ? str(row.avatar_url) : '',
     isActive: flag(row.is_active, true),
     isBanned: flag(row.is_banned, false),
+    restricted: false,
     deleted: !!row.deleted_at,
     isStaff: row.role === 'staff' || row.role === 'admin',
     isAdmin: row.role === 'admin',
@@ -72,7 +77,16 @@ export async function loadPeople(env: Env, ids: readonly string[]): Promise<Map<
   const { results } = await env.DB.prepare(`SELECT * FROM users WHERE id IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(unique))
     .all<Row>();
-  for (const row of results) out.set(str(row.id), toPerson(row));
+  const mirror = mirrorMode(env);
+  for (const row of results) {
+    const p = toPerson(row);
+    if (mirror)
+      p.restricted = restrictedNow({
+        ua_status: str(row.ua_status) || null,
+        ua_restricted_until: typeof row.ua_restricted_until === 'number' ? row.ua_restricted_until : null,
+      });
+    out.set(p.id, p);
+  }
   return out;
 }
 
@@ -82,7 +96,7 @@ export async function loadPerson(env: Env, id: string): Promise<Person | null> {
 
 /** Whether the account can currently use chat: active, not banned, not deleted. */
 export function isUsable(p: Person | null | undefined): p is Person {
-  return !!p && p.isActive && !p.isBanned && !p.deleted;
+  return !!p && p.isActive && !p.isBanned && !p.restricted && !p.deleted;
 }
 
 export interface UserSchoolInfo {

@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, gte, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { activeListingSql, notRestricted } from '../services/accounts/restriction';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Env } from '../env';
 import {
@@ -150,12 +151,13 @@ export async function runWaitlistNotify(env: Env) {
   // started and after the last time it was notified (or never). One EXISTS
   // probe per subscription, on listings (book_id, status, created_at).
   const dueWhere = and(
-    sql`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = ${subscriptions.bookId} AND l.status = 'active'
+    sql`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = ${subscriptions.bookId} AND ${sql.raw(activeListingSql(env, 'l'))}
       AND l.created_at > MAX(${subscriptions.createdAt}, COALESCE(${subscriptions.notifiedAt}, ${subscriptions.createdAt})))`,
     notExpired(subscriptions.expiresAt, now),
     // Nobody to mail: left due, they would hold batch slots forever.
     eq(users.isActive, 1),
     eq(users.isBanned, 0),
+    notRestricted(env),
     isNull(users.deletedAt),
     sql`${users.email} <> ''`,
   );
@@ -302,6 +304,7 @@ export async function runCourseWaitNotify(env: Env) {
         notExpired(courseWants.expiresAt, now),
         eq(users.isActive, 1),
         eq(users.isBanned, 0),
+        notRestricted(env),
         isNull(users.deletedAt),
         sql`${users.email} <> ''`,
         sql`(${courseWants.schoolId} || ':' || ${courseWants.courseKey}) IN (SELECT value FROM json_each(${JSON.stringify([...newPairs.keys()])}))`,
@@ -591,6 +594,7 @@ export async function runVerificationExpiryReminder(env: Env) {
     // Nobody to mail: left due, they would hold batch slots until they lapse.
     eq(users.isActive, 1),
     eq(users.isBanned, 0),
+    notRestricted(env),
     isNull(users.deletedAt),
     sql`${users.email} <> ''`,
   );

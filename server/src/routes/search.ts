@@ -1,6 +1,7 @@
 /**
  * /api/v1/search/
  */
+import { activeListingSql } from '../services/accounts/restriction';
 import { nowIso } from '../lib/time';
 import { Hono, type Context } from 'hono';
 import { publicEdgeCache, versionedEdgeCache } from '../lib/cache';
@@ -126,6 +127,7 @@ searchRoutes.get('/books', optionalAuthMiddleware(), (c) =>
 async function searchBooks(c: Context<AppEnv>): Promise<Response> {
   await checkPlatformRate(c, 'search', SEARCH_RATE);
   const env = c.env;
+  const live = (alias: string) => activeListingSql(env, alias);
   const origin = new URL(c.req.url).origin;
   // Bounded: every distinct query is a DB scan plus an external lookup.
   const query = (c.req.query('q') ?? '').slice(0, 100);
@@ -181,12 +183,12 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
     const browse = async (place: Frag) => {
       const exists = andAll([catFrag(), courseFrag(), place, condFrag()]);
       const price: Frag[] = [];
-      const minSql = `(SELECT MIN(lp.price) FROM listings lp WHERE lp.book_id = b.id AND lp.status = 'active')`;
+      const minSql = `(SELECT MIN(lp.price) FROM listings lp WHERE lp.book_id = b.id AND ${live('lp')})`;
       if (pMin !== null) price.push(frag(`${minSql} >= ?`, pMin));
       if (pMax !== null) price.push(frag(`${minSql} <= ?`, pMax));
       const f = join([
         frag(`SELECT ${BOOK_COLS} FROM books b WHERE b.region_code = ?`, region.code),
-        frag(`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND l.status = 'active'${exists.sql})`, ...exists.args),
+        frag(`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND ${live('l')}${exists.sql})`, ...exists.args),
         ...price,
       ]);
       return all<LocalBook>(env, frag(`${f.sql} ORDER BY b.created_at DESC LIMIT ${LOCAL_BROWSE_LIMIT}`, ...f.args));
@@ -256,7 +258,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
           // first, with or without table statistics (docs/search.md).
           const fromListings = (...where: Frag[]) => {
             const w = andAll([...where, schoolFrag()]);
-            return frag(`SELECT l.book_id FROM listings l WHERE l.status = 'active'${w.sql}`, ...w.args);
+            return frag(`SELECT l.book_id FROM listings l WHERE ${live('l')}${w.sql}`, ...w.args);
           };
           const bm = tm.book('bm');
           const branches = [frag(`SELECT bm.id FROM books bm WHERE ${bm.sql}`, ...bm.args), fromListings(tm.listing('l'))];
@@ -273,7 +275,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
           const listingMatch = andAll([frag(`(${ownText.sql})`, ...ownText.args), schoolFrag()]);
           const bookText = tm.book('b');
           matched = frag(
-            `(${bookText.sql} OR EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND l.status = 'active'${listingMatch.sql}))`,
+            `(${bookText.sql} OR EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND ${live('l')}${listingMatch.sql}))`,
             ...bookText.args,
             ...listingMatch.args,
           );
@@ -281,7 +283,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
         const parts: Frag[] = [head, matched];
         if (course) {
           const cf = andAll([courseFrag(), schoolFrag()]);
-          parts.push(frag(`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND l.status = 'active'${cf.sql})`, ...cf.args));
+          parts.push(frag(`EXISTS (SELECT 1 FROM listings l WHERE l.book_id = b.id AND ${live('l')}${cf.sql})`, ...cf.args));
         }
         const f = join(parts);
         // Capped so the merge with the catalogue results stays bounded.
@@ -356,11 +358,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
         if (catMatch.length) {
           const cat = categoryIn('lc', catMatch);
           branches.push(
-            frag(
-              `SELECT lc.id FROM listings lc WHERE lc.region_code = ? AND lc.status = 'active' AND ${cat.sql}`,
-              region.code,
-              ...cat.args,
-            ),
+            frag(`SELECT lc.id FROM listings lc WHERE lc.region_code = ? AND ${live('lc')} AND ${cat.sql}`, region.code, ...cat.args),
           );
         }
         const u = join(branches, ' UNION ');
@@ -373,7 +371,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
     }
   }
   const facetBase = (...extra: Frag[]) =>
-    andAll([frag("l.status = 'active'"), frag('b.region_code = ?', region.code), localPlace(), textFrag, ...extra]);
+    andAll([frag(live('l')), frag('b.region_code = ?', region.code), localPlace(), textFrag, ...extra]);
 
   // Everything below reads only what is already known, so it goes to D1 as
   // one batch: one round trip instead of one per query.
@@ -396,15 +394,15 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
   let subscriptionsAt = -1;
   if (isbns.length || ids.length) {
     const cc = city
-      ? frag(`(SELECT count(*) FROM listings l WHERE l.book_id = b.id AND l.status = 'active' AND ${cityFrag(city.id).sql})`, city.id)
+      ? frag(`(SELECT count(*) FROM listings l WHERE l.book_id = b.id AND ${live('l')} AND ${cityFrag(city.id).sql})`, city.id)
       : frag('0');
     annotatedAt = read(
       frag(
         `SELECT b.id, b.isbn13,
-           (SELECT count(*) FROM listings l WHERE l.book_id = b.id AND l.status = 'active') AS g,
-           (SELECT count(*) FROM listings l WHERE l.book_id = b.id AND l.status = 'active'${lp.sql}) AS lc,
+           (SELECT count(*) FROM listings l WHERE l.book_id = b.id AND ${live('l')}) AS g,
+           (SELECT count(*) FROM listings l WHERE l.book_id = b.id AND ${live('l')}${lp.sql}) AS lc,
            ${cc.sql} AS cc,
-           (SELECT MIN(l.price) FROM listings l WHERE l.book_id = b.id AND l.status = 'active') AS mp,
+           (SELECT MIN(l.price) FROM listings l WHERE l.book_id = b.id AND ${live('l')}) AS mp,
            (SELECT count(*) FROM subscriptions s WHERE s.book_id = b.id) AS w,
            (SELECT count(*) FROM drive_copies k
               JOIN book_drives d ON d.id = k.drive_id AND d.status = 'claiming'
@@ -423,7 +421,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
     conditionsAt = read(
       frag(
         `SELECT DISTINCT l.book_id, l.condition FROM listings l
-          WHERE l.book_id IN (${matched.sql}) AND l.status = 'active'${lp.sql}`,
+          WHERE l.book_id IN (${matched.sql}) AND ${live('l')}${lp.sql}`,
         ...matched.args,
         ...lp.args,
       ),
@@ -462,7 +460,7 @@ async function searchBooks(c: Context<AppEnv>): Promise<Response> {
       ...courseWhere.args,
     ),
   );
-  const topWhere = andAll([frag("l.status = 'active'"), frag('b.region_code = ?', region.code), localPlace(), catFrag()]);
+  const topWhere = andAll([frag(live('l')), frag('b.region_code = ?', region.code), localPlace(), catFrag()]);
   const topAt = read(
     frag(
       `SELECT l.course_name, count(l.id) AS n
@@ -593,7 +591,7 @@ searchRoutes.get('/courses', (c) =>
     // around this route keeps it (no KV copy: the keys multiply with every
     // school and category, and KV's free plan allows 1000 writes a day).
     const body = await (async () => {
-      const parts: Frag[] = [frag("l.region_code = ? AND l.status = 'active' AND l.course_name <> ''", region.code)];
+      const parts: Frag[] = [frag(`l.region_code = ? AND ${activeListingSql(c.env, 'l')} AND l.course_name <> ''`, region.code)];
       if (schoolId !== null) parts.push(frag('l.school_id = ?', schoolId));
       if (category) {
         parts.push(frag('l.category_id IN (SELECT value FROM json_each(?))', jsonList(categoryIds ?? [])));

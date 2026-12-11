@@ -1,6 +1,7 @@
 /**
  * /api/v1/books/
  */
+import { sellerShown } from '../services/accounts/restriction';
 import { Hono } from 'hono';
 import { and, desc, eq, max, min, sql } from 'drizzle-orm';
 import type { AppEnv, Env } from '../env';
@@ -106,7 +107,12 @@ bookRoutes.get('/', optionalAuthMiddleware(), async (c) => {
     if (!book) apiError(404, 'not_found');
   }
 
-  const activeWhere = and(eq(listings.bookId, book.id), eq(listings.regionCode, region.code), eq(listings.status, 'active'));
+  const activeWhere = and(
+    eq(listings.bookId, book.id),
+    eq(listings.regionCode, region.code),
+    eq(listings.status, 'active'),
+    sellerShown(c.env, listings.sellerId),
+  );
   const [[agg], [{ waiting }], drives] = await Promise.all([
     db
       .select({ n: sql<number>`count(*)`, lo: min(listings.price), hi: max(listings.price) })

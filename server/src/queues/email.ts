@@ -1,4 +1,6 @@
 import { eq } from 'drizzle-orm';
+import { restrictedNow } from '../services/accounts/restriction';
+import { mirrorMode } from '../services/accounts/standingMode';
 import type { Env } from '../env';
 import { conversations, createDb, emailSent, users } from '../db';
 import { escapeHtml } from '../lib/html';
@@ -99,6 +101,8 @@ interface UserRow {
   email_language: string;
   site_language: string;
   google_id: string | null;
+  ua_status: string | null;
+  ua_restricted_until: number | null;
 }
 
 async function loadUser(env: Env, id: string | undefined | null): Promise<UserRow | null> {
@@ -116,16 +120,19 @@ async function loadUser(env: Env, id: string | undefined | null): Promise<UserRo
       email_language: users.emailLanguage,
       site_language: users.siteLanguage,
       google_id: users.googleId,
+      ua_status: users.uaStatus,
+      ua_restricted_until: users.uaRestrictedUntil,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
+  if (row && !mirrorMode(env)) return { ...row, ua_status: null, ua_restricted_until: null };
   return row ?? null;
 }
 
 /** Active, not banned, not deleted, with an address (the same rule as push: messaging/people.ts). */
 function reachable(user: UserRow | null): user is UserRow {
-  return !!user && !!user.is_active && !user.is_banned && !user.deleted_at && !!user.email;
+  return !!user && !!user.is_active && !user.is_banned && !restrictedNow(user) && !user.deleted_at && !!user.email;
 }
 
 async function languageFor(env: Env, user: UserRow, region: string | null | undefined): Promise<string> {

@@ -1,6 +1,7 @@
 /**
  * /api/v1/listings/
  */
+import { sellerShown } from '../services/accounts/restriction';
 import { Hono, type Context } from 'hono';
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import type { AppEnv } from '../env';
@@ -65,7 +66,7 @@ async function listFeed(c: Context<AppEnv>): Promise<Response> {
   const schoolId = await schoolFilterId(c.env, region, c.req.query('school') ?? '');
   const sellerId = c.req.query('seller_id') ?? '';
 
-  const where: SQL[] = [eq(listings.regionCode, region.code), eq(listings.status, 'active')];
+  const where: SQL[] = [eq(listings.regionCode, region.code), eq(listings.status, 'active'), sellerShown(c.env, listings.sellerId)];
   if (schoolId !== null) where.push(eq(listings.schoolId, schoolId));
   if (sellerId) where.push(eq(listings.sellerId, sellerId));
   const db = createDb(c.env.DB);

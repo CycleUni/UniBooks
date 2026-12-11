@@ -1,6 +1,7 @@
 /**
  * /api/v1/subscriptions/ ("notify me when someone lists this book").
  */
+import { activeListingSql } from '../services/accounts/restriction';
 import { Hono } from 'hono';
 import { inList } from '../lib/sql';
 import { and, desc, eq, sql } from 'drizzle-orm';
@@ -34,7 +35,7 @@ async function serialize(env: Env, subs: Subscription[]): Promise<SubscriptionDt
   const { results: counts } = await env.DB.prepare(
     `SELECT s.id AS id, count(DISTINCT l.id) AS n
        FROM subscriptions s
-       JOIN listings l ON l.book_id = s.book_id AND l.status = 'active' AND l.created_at > s.created_at
+       JOIN listings l ON l.book_id = s.book_id AND ${activeListingSql(env, 'l')} AND l.created_at > s.created_at
       WHERE s.id IN (SELECT value FROM json_each(?))
       GROUP BY s.id`,
   )
