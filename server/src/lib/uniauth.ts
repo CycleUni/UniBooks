@@ -28,8 +28,70 @@ export interface UniAuthSessionCheck {
   user?: UniAuthUser;
 }
 
+// ── standing (UniAuth docs/11-standing-sync.md §4): what the mirror in `users.ua_*` holds ──
+
+export type UniAuthConsentDocument = 'cycleuni' | 'unibooks' | 'unicou';
+
+/** A restriction as UniAuth lets the person know it: never an internal note; a security lock carries no public note. */
+export interface UniAuthRestriction {
+  kind: 'security_lock' | 'ban' | 'suspension';
+  /** security | fraud | harassment | spam | illegal | tos | other */
+  reasonCode: string;
+  publicNote: string | null;
+  /** When ALL the sanctions in force are over (null: one of them has no end). The product lets the lock lapse at this time by its own clock. */
+  expiresAt: number | null;
+  appealUrl: string | null;
+}
+
+export interface UniAuthStandingStaff {
+  roles: { role: string; scopeType: 'global' | 'region' | 'school'; scopeValue: string }[];
+  permissions: Record<string, UniAuthPermissionScope>;
+  /** Holds roles but has no passkey yet: roles and permissions are empty until one is registered. */
+  dormant: boolean;
+}
+
+/** A person as UniAuth sees them, already filtered for this product. Events and getStanding share the shape. */
+export interface UniAuthStanding {
+  userId: string;
+  /** Apply only when greater than the version held (strictly, for an event). */
+  version: number;
+  readAt: number;
+  status: 'ok' | 'locked' | 'deleted' | 'not_found';
+  /** Only goes up: apply with MAX, whatever `version` says. */
+  tokenVersion: number;
+  restriction: UniAuthRestriction | null;
+  staff: UniAuthStandingStaff;
+  terms: {
+    accepted: Partial<Record<UniAuthConsentDocument, string | null>>;
+    current: Partial<Record<UniAuthConsentDocument, { version: string; publishedAt: number }>>;
+  };
+  /** No campus address and no student number: the mirror keeps what it has of those. */
+  school: {
+    promptedAt: number | null;
+    declared: { regionCode: string; schoolId: string; updatedAt: number }[];
+    verifications: {
+      id: string;
+      regionCode: string;
+      schoolId: string;
+      method: UniAuthSchoolMethod;
+      verifiedAt: number;
+      lastReverifiedAt: number | null;
+      expiresAt: number | null;
+      active: boolean;
+      live: boolean;
+    }[];
+  };
+}
+
+/** getStanding, and every sign-in: also the profile (`user`, set when status is 'ok'). */
+export interface UniAuthStandingResult extends UniAuthStanding {
+  user?: UniAuthUser;
+}
+
 export interface UniAuthExchange {
   user: UniAuthUser;
+  /** The person's standing for this product right now (a UniAuth that predates docs/11 does not send it). */
+  standing?: UniAuthStanding;
   /** Documents the person still has to accept for this product (empty: all accepted at their current versions). */
   consentsRequired?: string[];
   [key: string]: unknown;
@@ -107,6 +169,8 @@ export interface UniAuthStaffScopes {
 /** Where UniAuth keeps the passkeys: the RP ID of every credential, and the hosted page to manage them without Related Origin Requests. */
 export const UNIAUTH_PASSKEY_RP_ID = 'cycleuni.com';
 export const UNIAUTH_ACCOUNT_URL = 'https://cycleuni.com/account';
+/** UniAuth's hosted sign-in and consent page (authorization code + PKCE). */
+export const UNIAUTH_AUTHORIZE_URL = 'https://cycleuni.com/account/authorize';
 /** UniAuth's admin app: staff roles, student-ID review, verifications. */
 export const UNIAUTH_ADMIN_URL = 'https://cycleuni.com/account/admin';
 
@@ -139,10 +203,13 @@ export interface UniAuthRpc {
   checkSession(input: { userId: string; tokenVersion?: number }): Promise<UniAuthResult<UniAuthSessionCheck>>;
   getProfiles(input: { userIds: string[] }): Promise<UniAuthResult<Record<string, unknown>>>;
   getTerms(): Promise<UniAuthResult<{ documents: { document: string; version: string }[] }>>;
+  /** `standing`: the person's standing after accepting (write-through). */
   acceptConsents(input: {
     userId: string;
     documents: { document: string; version: string }[];
-  }): Promise<UniAuthResult<{ missing: string[] }>>;
+  }): Promise<UniAuthResult<{ missing: string[]; standing?: UniAuthStanding }>>;
+  /** Everything the mirror holds, in one round trip: at refresh and when the mirror is old (never per request). */
+  getStanding(input: { userId: string }): Promise<UniAuthResult<UniAuthStandingResult>>;
   ackMerge(input: { requestId: string; ok: boolean; reason?: string | undefined }): Promise<UniAuthResult<{ status: string }>>;
   passkeyLoginOptions(input: {
     origin?: string | undefined;
@@ -164,7 +231,7 @@ export interface UniAuthRpc {
     origin: string;
     name?: string | undefined;
     locale?: string | undefined;
-  }): Promise<UniAuthResult<{ id: string; name: string }>>;
+  }): Promise<UniAuthResult<{ id: string; name: string; standing?: UniAuthStanding }>>;
   renamePasskey(input: { userId: string; id: string; name: string }): Promise<UniAuthResult<{ id: string; name: string }>>;
   deletePasskey(input: { userId: string; id: string }): Promise<UniAuthResult<{ status: 'deleted' }>>;
   resolveUsername(input: { username: string }): Promise<UniAuthResult<{ userId: string } | null>>;
@@ -180,7 +247,9 @@ export interface UniAuthRpc {
     regionCode: string;
     schoolId: string | null;
     skip?: boolean | undefined;
-  }): Promise<UniAuthResult<{ declared: { regionCode: string; schoolId: string } | null; promptedAt: number | null }>>;
+  }): Promise<
+    UniAuthResult<{ declared: { regionCode: string; schoolId: string } | null; promptedAt: number | null; standing?: UniAuthStanding }>
+  >;
   startSchoolEmailVerification(input: {
     userId: string;
     eduEmail?: string | undefined;
@@ -189,7 +258,7 @@ export interface UniAuthRpc {
   }): Promise<
     UniAuthResult<
       | { status: 'sent'; eduEmail: string; schoolId: string }
-      | { status: 'verified'; eduEmail: string; schoolId: string; verification: UniAuthVerificationView }
+      | { status: 'verified'; eduEmail: string; schoolId: string; verification: UniAuthVerificationView; standing?: UniAuthStanding }
     >
   >;
   confirmSchoolEmail(input: {
@@ -202,8 +271,11 @@ export interface UniAuthRpc {
     userId: string;
     credential: string;
     nonce?: string | undefined;
-  }): Promise<UniAuthResult<UniAuthVerificationView>>;
-  unbindSchoolVerification(input: { userId: string; regionCode: string }): Promise<UniAuthResult<{ status: 'unbound' }>>;
+  }): Promise<UniAuthResult<UniAuthVerificationView & { standing?: UniAuthStanding }>>;
+  unbindSchoolVerification(input: {
+    userId: string;
+    regionCode: string;
+  }): Promise<UniAuthResult<{ status: 'unbound'; standing?: UniAuthStanding }>>;
   submitStudentIdVerification(input: {
     userId: string;
     schoolId: string;
@@ -222,17 +294,26 @@ export interface UniAuthRpc {
   }): Promise<UniAuthResult<{ allowed: boolean; scope: UniAuthPermissionScope | null }>>;
 }
 
-/** What UniAuth puts on this product's event queue (UniAuth docs/02-rpc-api.md §5). At-least-once: de-duplicate by eventId. */
+/**
+ * What UniAuth puts on this product's event queue (UniAuth docs/02-rpc-api.md §5, docs/11 §4). At-least-once and unordered.
+ * An event about one person carries `standing`: apply it when `standing.version` is greater than the mirror's, otherwise it is a
+ * duplicate or late and does nothing. A UniAuth with `UA_STANDING=legacy` sends the old shape (no `standing`, no new types).
+ */
+type WithStanding = { standing?: UniAuthStanding };
 export type UniAuthEvent =
-  | { type: 'account.deleted'; userId: string }
+  | ({ type: 'account.deleted'; userId: string } & WithStanding)
   | { type: 'account.merged'; requestId: string; fromUserId: string; toUserId: string }
-  | { type: 'account.locked'; userId: string }
+  | ({ type: 'account.locked'; userId: string } & WithStanding)
+  | ({ type: 'account.unlocked'; userId: string } & WithStanding)
+  | ({ type: 'sanction.created'; userId: string; sanctionId: string; kind: UniAuthRestriction['kind'] } & WithStanding)
+  | ({ type: 'sanction.lifted'; userId: string; sanctionId: string } & WithStanding)
+  | ({ type: 'standing.changed'; userId: string; reason: 'passkey' | 'resync' } & WithStanding)
   | { type: 'school.changed'; version: number }
-  // The person's roles for that product changed (UniAuth docs/07 §7). Only a signal: drop the cache, ask getStaffScopes again.
-  | { type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' }
-  | { type: 'consent.changed'; document: string; version: string }
-  // School verification (UniAuth docs/06 §8). Only a signal: re-read getSchoolStatus, never apply it as a delta.
-  | {
+  // The person's roles for that product changed (UniAuth docs/07 §7).
+  | ({ type: 'staff.changed'; userId: string; product: 'unibooks' | 'unicou' } & WithStanding)
+  // `publishedAt` is the ordering key (absent from a UniAuth that predates docs/11).
+  | { type: 'consent.changed'; document: string; version: string; publishedAt?: number }
+  | ({
       type: 'school.verified';
       userId: string;
       regionCode: string;
@@ -240,15 +321,21 @@ export type UniAuthEvent =
       method: UniAuthSchoolMethod;
       verifiedAt: number;
       expiresAt: number | null;
-    }
-  | { type: 'school.verification_revoked'; userId: string; regionCode: string; schoolId: string; reason: 'unbound' | 'admin' }
-  | { type: 'school.declared'; userId: string; regionCode: string; schoolId: string | null }
-  | {
+    } & WithStanding)
+  | ({
+      type: 'school.verification_revoked';
+      userId: string;
+      regionCode: string;
+      schoolId: string;
+      reason: 'unbound' | 'admin';
+    } & WithStanding)
+  | ({ type: 'school.declared'; userId: string; regionCode: string; schoolId: string | null } & WithStanding)
+  | ({
       type: 'school.student_id_decided';
       userId: string;
       regionCode: string;
       requestId: string;
       status: 'approved' | 'rejected';
       rejectReason?: string;
-    };
+    } & WithStanding);
 export type UniAuthEventMessage = UniAuthEvent & { eventId: string; at: number };

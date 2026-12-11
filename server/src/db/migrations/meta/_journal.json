@@ -106,6 +106,13 @@
       "when": 1796382441744,
       "tag": "0014_organization_translations",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1796951291872,
+      "tag": "0015_ua_standing",
+      "breakpoints": true
     }
   ]
 }

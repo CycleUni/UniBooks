@@ -13,7 +13,9 @@ import { verificationExpiry } from '../../services/accounts/edu';
 import { displayName } from '../../services/accounts/users';
 import { probeSchoolMirror } from '../../services/accounts/schoolData';
 import { uniauthEnabled } from '../../services/accounts/uniauth';
-import { staffAuthorityOf, staffAuthorityToShow, type StaffAuthority } from '../../services/accounts/staffAuthority';
+import { authorityShownFor, holdsStaffRoleOf, staffAuthorityToShow, type StaffAuthority } from '../../services/accounts/staffAuthority';
+import { mirrorOfUser } from '../../services/accounts/standing';
+import { mirrorMode } from '../../services/accounts/standingMode';
 import { writeAudit } from '../../services/admin/audit';
 import { localized, resolveLanguage } from '../../services/admin/i18n';
 import { adminSchoolFilterId } from '../../services/admin/schoolCodes';
@@ -103,12 +105,19 @@ function schoolLabel(v: VerificationRow, lang: string | null): string {
   return lang ? localized(v.schoolTranslations, lang, 'name', v.schoolName) : v.schoolName;
 }
 
-/** uniauth mode: each person's UniBooks authority from UniAuth (display only, cached 60 s; none when it cannot answer). Local mode: empty. */
-async function authoritiesFor(c: Context<AppEnv>, ids: string[]): Promise<Map<string, StaffAuthority>> {
+/**
+ * uniauth mode: each person's UniBooks authority from UniAuth, for display only. Mirror mode reads it off the rows the list already
+ * holds (no call); legacy asks getStaffScopes, cached 60 s (none when it cannot answer). Local mode: empty.
+ */
+async function authoritiesFor(c: Context<AppEnv>, rows: readonly User[]): Promise<Map<string, StaffAuthority>> {
   const out = new Map<string, StaffAuthority>();
   if (!uniauthEnabled(c.env)) return out;
+  if (mirrorMode(c.env)) {
+    for (const u of rows) out.set(u.id, authorityShownFor(mirrorOfUser(u)));
+    return out;
+  }
   await Promise.all(
-    [...new Set(ids)].map(async (id) => {
+    [...new Set(rows.map((u) => u.id))].map(async (id) => {
       const a = await staffAuthorityToShow(c.env, id);
       if (a) out.set(id, a);
     }),
@@ -170,7 +179,7 @@ async function serializeOne(c: Context<AppEnv>, db: Database, u: User) {
   const [vs, managed, auth] = await Promise.all([
     activeVerifications(db, [u.id], await scopeOf(c)),
     managedRegionsFor(db, [u.id]),
-    authoritiesFor(c, [u.id]),
+    authoritiesFor(c, [u]),
   ]);
   return userJson(u, vs.get(u.id) ?? [], await resolveLanguage(c), managed.get(u.id), auth.get(u.id));
 }
@@ -256,10 +265,7 @@ userRoutes.get('/users', async (c) => {
     rows.filter((u) => u.role === 'staff').map((u) => u.id),
   );
   const lang = await resolveLanguage(c);
-  const auth = await authoritiesFor(
-    c,
-    rows.map((u) => u.id),
-  );
+  const auth = await authoritiesFor(c, rows);
   return c.json(
     page.wrap(
       rows.map((u) => userJson(u, vs.get(u.id) ?? [], lang, managed.get(u.id), auth.get(u.id))),
@@ -341,8 +347,9 @@ userRoutes.patch('/users/:id', async (c) => {
     if (typeof value !== 'boolean') apiError(400, 'admin.errInvalidField');
     if (!value) {
       // Staff accounts are not switched off from here. uniauth mode: who is staff is UniAuth's; if it cannot say, refuse.
-      const theirs = uniauthEnabled(c.env) ? await staffAuthorityOf(c.env, instance.id) : undefined;
-      const isStaff = theirs === undefined ? instance.role === 'staff' || instance.role === 'admin' : theirs === null || theirs.isStaff;
+      // Holding any role counts (a dormant one too), and not knowing counts as holding: the grace period does not decide this.
+      const theirs = uniauthEnabled(c.env) ? await holdsStaffRoleOf(c.env, instance.id) : undefined;
+      const isStaff = theirs === undefined ? instance.role === 'staff' || instance.role === 'admin' : theirs === null || theirs;
       if (isStaff) apiError(400, 'admin.errForbiddenField');
     }
     if (!!instance.isActive !== value) {

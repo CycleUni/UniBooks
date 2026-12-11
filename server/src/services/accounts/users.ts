@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import { and, asc, eq, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { AppEnv, Env } from '../../env';
 import { effectiveStaff } from './staffAuthority';
+import { mirrorMode } from './standingMode';
 import {
   createDb,
   listings,
@@ -197,7 +198,9 @@ export async function managedRegionsOf(env: Env, userId: string): Promise<string
 /** The signed-in user's own view of their account. */
 export async function serializeUser(c: Context<AppEnv>, user: User): Promise<Record<string, unknown>> {
   // uniauth mode: their own status is read at UniAuth, not from a cache (an e-mail confirmed on UniAuth's page shows at once).
-  if (c.env.AUTH_BACKEND === 'uniauth') {
+  // UA_STANDING=mirror: no call here: the mirror is kept by events, sign-in, refresh and the person's own actions, and the row is
+  // confirmed by getStanding when it is old (services/accounts/standing.ts); the status screens that need the campus address read it live.
+  if (c.env.AUTH_BACKEND === 'uniauth' && !mirrorMode(c.env)) {
     await refreshSchoolMirrorSoft(c.env, user.id, 3000);
     // The refresh may have stamped school_prompted_at on the row this request already loaded.
     const row = await c.env.DB.prepare('SELECT school_prompted_at AS at FROM users WHERE id = ?')

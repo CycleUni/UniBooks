@@ -6,6 +6,8 @@ import { InvalidTokenError, signToken, verifyToken } from '../../lib/jwt';
 import { newHexId } from '../../lib/uuid';
 import { nowIso } from '../../lib/time';
 import { uniauthStanding } from './uniauthStanding';
+import { decide, fetchAndApply, readMirror } from './standing';
+import { mirrorMode, uniauthEnabled } from './standingMode';
 
 /**
  * The refresh-token whitelist, one refresh_tokens row per jti.
@@ -206,10 +208,23 @@ export async function rotateRefreshToken(env: Env, raw: string): Promise<TokenPa
     await verifyAndRevokeRefreshToken(env, jti, userId);
     apiError(403, 'auth.errAccountDisabled');
   }
-  // UniAuth's lock or deletion (cached ≤ 60 s, fail open): no new pair, and no more refreshing from this family.
-  if ((await uniauthStanding(env, userId)).denied) {
-    await revokeAllTokensForUser(env, userId);
-    apiError(403, 'auth.errAccountDisabled');
+  if (uniauthEnabled(env)) {
+    // The one UniAuth call a session makes per access-token lifetime: getStanding (docs/11 S6). It settles what events may have
+    // missed (a lock, a staff change, new terms, a password change that raised tokenVersion) and keeps the mirror in step.
+    const fresh = await fetchAndApply(env, userId);
+    if (mirrorMode(env)) {
+      // A call that could not be made leaves the row as it was: a known lock still refuses; otherwise the rotation goes on.
+      const m = fresh.mirror ?? (await readMirror(env, userId));
+      const d = m ? decide(m, Date.now()) : null;
+      if (fresh.tokenRaised || d?.gone || d?.restriction) {
+        await revokeAllTokensForUser(env, userId);
+        apiError(403, 'auth.errAccountDisabled', d?.restriction ? { restriction: d.restriction } : undefined);
+      }
+    } else if ((await uniauthStanding(env, userId)).denied) {
+      // Legacy: UniAuth's lock or deletion (cached ≤ 60 s, fail open): no new pair, and no more refreshing from this family.
+      await revokeAllTokensForUser(env, userId);
+      apiError(403, 'auth.errAccountDisabled');
+    }
   }
 
   // Record the new pair and retire the old token in one transaction; the

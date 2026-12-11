@@ -7,9 +7,22 @@ import { createDb, users } from '../db';
 import { verifyToken, InvalidTokenError } from '../lib/jwt';
 import { apiError } from '../lib/http';
 import { uniauthEnabled } from '../services/accounts/uniauth';
-import { effectiveStaff } from '../services/accounts/staffAuthority';
+import { mirrorMode } from '../services/accounts/standingMode';
+import { effectiveStaff, NO_STAFF_AUTHORITY, type StaffAuthority } from '../services/accounts/staffAuthority';
+import {
+  authorityOfMirror,
+  decide,
+  MIRROR_SELECT,
+  readMirror,
+  revalidate,
+  rowToMirror,
+  sampled,
+  STANDING_MAX_AGE_MS,
+  type MirrorRow,
+} from '../services/accounts/standing';
 import { _resetStandingCache, uniauthStanding } from '../services/accounts/uniauthStanding';
 import { revokeAllTokensForUser } from '../services/accounts/tokens';
+import type { UniAuthRestriction } from '../lib/uniauth';
 
 /**
  * Resolve the access token to a *current* user row. The token carries only
@@ -18,6 +31,8 @@ import { revokeAllTokensForUser } from '../services/accounts/tokens';
  * rather than when the 15-minute token runs out.
  * AUTH_BACKEND=uniauth: staff and admin power come from UniAuth's staff roles instead of `users.role`
  * (services/accounts/staffAuthority.ts); the local role column is ignored, and an unreachable UniAuth means no staff power.
+ * With UA_STANDING=mirror (services/accounts/standingMode.ts) UniAuth's lock, the staff roles and the terms come from the person's
+ * own row, read in the same statement (resolveFromMirror): no UniAuth call on the request path.
  */
 async function resolveUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], token: string): Promise<(AuthUser & { authTime: number }) | null> {
   let userId: string;
@@ -55,6 +70,102 @@ async function resolveUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], token: s
     isAdmin: row.role === 'admin',
     authTime: typeof authTime === 'number' ? authTime : 0,
   };
+}
+
+/** What the mirror says about a request's person (UA_STANDING=mirror). */
+interface MirrorSession {
+  user: AuthUser & { authTime: number };
+  /** Deleted or unknown at UniAuth. */
+  gone: boolean;
+  /** In force now; null when none. */
+  restriction: UniAuthRestriction | null;
+  termsOutdated: boolean;
+}
+
+/**
+ * The request path of the mirror: ONE local statement (the row and the current terms as a subquery), no UniAuth call, except when
+ * the row was never confirmed or is older than STANDING_MAX_AGE_MS (one getStanding, shared by concurrent requests), or when the row
+ * says the terms are outdated and the request is not exempt (one getStanding to be sure the person did not accept at UniAuth's own
+ * page). A failed call keeps what the row says: a lock stays, staff powers drop after 6 hours, nothing else changes.
+ */
+async function resolveFromMirror(c: Context<AppEnv>, token: string, checkTerms: boolean): Promise<MirrorSession | null> {
+  let userId: string;
+  let authTime: number | undefined;
+  try {
+    ({ user_id: userId, auth_time: authTime } = await verifyToken('access', token, c.env));
+  } catch (e) {
+    if (e instanceof InvalidTokenError) return null;
+    throw e;
+  }
+  const row = await c.env.DB.prepare(`SELECT id, email, role, is_active, is_banned, ${MIRROR_SELECT} FROM users WHERE id = ?1`)
+    .bind(userId)
+    .first<MirrorRow & { id: string; email: string; role: 'user' | 'staff' | 'admin'; is_active: number; is_banned: number }>();
+  if (!row || !row.is_active || row.is_banned) return null;
+  let m = rowToMirror(row.id, row);
+  let raised = false;
+  const now = Date.now();
+  if (m.checkedAt === null || now - m.checkedAt > STANDING_MAX_AGE_MS) {
+    const r = await revalidate(c.env, row.id);
+    if (r.mirror) m = r.mirror;
+    raised ||= r.tokenRaised;
+  }
+  let d = decide(m, now);
+  if (checkTerms && d.termsOutdated) {
+    const r = await revalidate(c.env, row.id, { force: true });
+    if (r.mirror) {
+      m = r.mirror;
+      d = decide(m, now);
+    }
+    raised ||= r.tokenRaised;
+  }
+  if (d.gone || raised) await revokeAllTokensForUser(c.env, row.id);
+  const a = authorityOfMirror(m, now);
+  return {
+    user: {
+      id: row.id,
+      email: row.email,
+      role: a.role,
+      isStaff: a.isStaff,
+      isAdmin: a.isAdmin,
+      managedRegions: a.managedRegions,
+      authTime: typeof authTime === 'number' ? authTime : 0,
+    },
+    gone: d.gone,
+    restriction: d.restriction,
+    termsOutdated: d.termsOutdated,
+  };
+}
+
+/**
+ * Shadow mode (UA_STANDING=legacy): on a sample of requests, what the mirror would have decided is compared with what the old path
+ * decided. Only logs. Rows never synced are skipped (nothing to compare yet).
+ */
+async function compareWithMirror(
+  c: Context<AppEnv>,
+  userId: string,
+  legacy: { denied: boolean; consentsOutdated: boolean | null; authority: StaffAuthority | null },
+): Promise<void> {
+  if (!uniauthEnabled(c.env) || mirrorMode(c.env) || !sampled(c.env)) return;
+  try {
+    const m = await readMirror(c.env, userId);
+    if (!m || m.version === null || m.checkedAt === null) return;
+    const now = Date.now();
+    const d = decide(m, now);
+    const mine = authorityOfMirror(m, now);
+    const was = legacy.authority ?? NO_STAFF_AUTHORITY;
+    const differences: string[] = [];
+    if (legacy.denied !== (d.gone || d.restriction !== null))
+      differences.push(`denied legacy=${legacy.denied} mirror=${d.gone || d.restriction !== null}`);
+    if (legacy.consentsOutdated !== null && legacy.consentsOutdated !== d.termsOutdated)
+      differences.push(`terms legacy=${legacy.consentsOutdated} mirror=${d.termsOutdated}`);
+    if (was.role !== mine.role || JSON.stringify(was.managedRegions) !== JSON.stringify(mine.managedRegions))
+      differences.push(
+        `staff legacy=${was.role}/${JSON.stringify(was.managedRegions)} mirror=${mine.role}/${JSON.stringify(mine.managedRegions)}`,
+      );
+    if (differences.length) console.warn('[standing] mismatch', userId, differences.join('; '));
+  } catch (e) {
+    console.warn('[standing] shadow comparison failed', e instanceof Error ? e.message : 'unknown');
+  }
 }
 
 /**
@@ -179,11 +290,30 @@ async function standingOf(c: Context<AppEnv>, userId: string) {
 /** 401 {"error":{"code":"auth.errNotLoggedIn"}} without a valid access token. */
 export const authMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   const token = accessTokenFrom(c);
+  if (token && mirrorMode(c.env)) {
+    const s = await resolveFromMirror(c, token, uniauthEnabled(c.env) && !termsExempt(c));
+    if (!s) apiError(401, 'auth.errNotLoggedIn');
+    if (s.gone) apiError(401, 'auth.errAccountDisabled');
+    // The person is told what they may be told (kind, public note, end, where to appeal): the app shows it instead of "signed out".
+    if (s.restriction) apiError(403, 'auth.errAccountDisabled', { restriction: s.restriction });
+    if (s.termsOutdated && !termsExempt(c)) apiError(403, 'auth.errTermsRequired');
+    setUser(c, s.user);
+    await next();
+    return;
+  }
   const user = token ? await resolveUser(c, token) : null;
   if (!user) apiError(401, 'auth.errNotLoggedIn');
   const standing = await standingOf(c, user.id);
   if (standing.denied) apiError(401, 'auth.errAccountDisabled');
   await assertTermsAccepted(c, standing);
+  await compareWithMirror(c, user.id, {
+    denied: standing.denied,
+    consentsOutdated: standing.consentsOutdated,
+    authority:
+      user.managedRegions !== undefined
+        ? { role: user.role, isStaff: user.isStaff, isAdmin: user.isAdmin, managedRegions: user.managedRegions }
+        : null,
+  });
   setUser(c, user);
   await next();
 };
@@ -191,6 +321,12 @@ export const authMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) =
 /** OptionalJWTAuthentication: a bad or absent token just means anonymous. */
 export const optionalAuthMiddleware = (): MiddlewareHandler<AppEnv> => async (c, next) => {
   const token = accessTokenFrom(c);
+  if (token && mirrorMode(c.env)) {
+    const s = await resolveFromMirror(c, token, false);
+    if (s && !s.gone && !s.restriction) setUser(c, s.user);
+    await next();
+    return;
+  }
   const user = token ? await resolveUser(c, token) : null;
   if (user && !(await standingOf(c, user.id)).denied) setUser(c, user);
   await next();

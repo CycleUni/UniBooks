@@ -5,16 +5,17 @@
  *   unibooks.admin -> role 'admin' (needs global scope: every region)
  *   unibooks.staff -> role 'staff'; managedRegions = scope.global ? null : scope.regions (null = every region)
  *
- * Cache: isolate memory, per user, at most STAFF_TTL_MS, and only a *grant* (staff or admin) is kept. A "no powers" answer is never
- * remembered, so a new grant works on the next request and a UniAuth outage cannot freeze a denial in place. A `staff.changed`
- * event (queues/uniauthEvents.ts) drops the user's entry in the isolate that consumes it; every other isolate catches up
- * within the TTL, which is the longest a revoked grant can keep working.
- *
- * Fail closed: if UniAuth cannot answer (RPC error, exception, binding missing) the person has NO staff powers for that
- * request (a stale entry is not used past its TTL) but everything else they do as a normal user is unaffected.
+ * Two ways to learn it (services/accounts/standingMode.ts):
+ *   - UA_STANDING=mirror: from the person's own `users` row (standing.ts): no UniAuth call. Powers need a mirror confirmed within
+ *     6 hours and a non-dormant role set; otherwise NO_STAFF_AUTHORITY while everything else the person does works.
+ *   - legacy (default): getStaffScopes through an isolate cache of at most STAFF_TTL_MS, only a *grant* kept, a `staff.changed`
+ *     event dropping the entry. Fail closed: if UniAuth cannot answer, no staff powers for that request.
+ * `authorityFromScopes` and `NO_STAFF_AUTHORITY` are pure and shared.
  */
 import type { Env } from '../../env';
 import type { UniAuthPermissionScope, UniAuthStaffScopes } from '../../lib/uniauth';
+import { mirrorMode } from './standingMode';
+import { authorityOfMirror, holdsStaffRole, readMirror, type Mirror } from './standing';
 
 export const STAFF_TTL_MS = 60_000;
 const MAX_ENTRIES = 5_000;
@@ -64,9 +65,13 @@ export function authorityFromScopes(data: UniAuthStaffScopes | null | undefined)
 
 /**
  * The person's UniBooks authority, or null when UniAuth could not say (callers that must tell "no powers" from "unknown"
- * use this; most use effectiveStaff).
+ * use this; most use effectiveStaff). Mirror mode: from the row; null when it was never synced.
  */
 export async function staffAuthorityOf(env: Env, userId: string): Promise<StaffAuthority | null> {
+  if (mirrorMode(env)) {
+    const m = await readMirror(env, userId);
+    return m && m.version !== null ? authorityOfMirror(m) : null;
+  }
   if (!env.AUTH) return null;
   const now = Date.now();
   const hit = grants.get(userId);
@@ -93,13 +98,31 @@ export async function staffAuthorityOf(env: Env, userId: string): Promise<StaffA
   }
 }
 
+/**
+ * Whether the person holds any UniBooks role at UniAuth (powers active or not): for the refusal to switch a staff account off, which
+ * must not depend on the grace period. Null: not known (never synced, or legacy mode could not ask) - the caller refuses.
+ */
+export async function holdsStaffRoleOf(env: Env, userId: string): Promise<boolean | null> {
+  if (mirrorMode(env)) return holdsStaffRole(await readMirror(env, userId));
+  const a = await staffAuthorityOf(env, userId);
+  return a === null ? null : a.isStaff;
+}
+
 /** The authority to act on: UniAuth's, or none when it cannot be read. Null outside uniauth mode (the local row decides). */
 export async function effectiveStaff(env: Env, userId: string): Promise<StaffAuthority | null> {
   if (env.AUTH_BACKEND !== 'uniauth') return null; // not services/accounts/uniauth: that imports users.ts, which imports this
   return (await staffAuthorityOf(env, userId)) ?? NO_STAFF_AUTHORITY;
 }
 
-/** For the admin lists: the authority to display for another person (cached, denials too). Null outside uniauth mode. Not for decisions. */
+/** The authority a mirror row shows for somebody else on an admin list (display only, no call). */
+export function authorityShownFor(m: Mirror): StaffAuthority {
+  return authorityOfMirror(m);
+}
+
+/**
+ * For the admin lists, legacy mode: the authority to display for another person (cached, denials too). Null outside uniauth mode.
+ * Not for decisions. Mirror mode reads the rows the list already holds (authorityShownFor), so this is never called there.
+ */
 export async function staffAuthorityToShow(env: Env, userId: string): Promise<StaffAuthority | null> {
   if (env.AUTH_BACKEND !== 'uniauth') return null;
   const now = Date.now();

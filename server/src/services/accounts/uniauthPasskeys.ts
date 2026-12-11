@@ -9,6 +9,8 @@ import type { AppEnv } from '../../env';
 import { apiError, readJson } from '../../lib/http';
 import { siteOrigin } from '../../lib/origin';
 import { UNIAUTH_ACCOUNT_URL, UNIAUTH_PASSKEY_RP_ID } from '../../lib/uniauth';
+import { applyFromRpc } from './standing';
+import { revokeAllTokensForUser } from './tokens';
 import { mirrorUser, uniauthLocale, unwrapAuth } from './uniauth';
 
 type C = Context<AppEnv>;
@@ -59,7 +61,7 @@ export async function uniauthPasskeyExchange(c: C) {
       turnstileToken: typeof challenge === 'string' ? challenge : undefined,
     }),
   );
-  return { user: await mirrorUser(c.env, exchange.user), consentsRequired: exchange.consentsRequired };
+  return { user: await mirrorUser(c.env, exchange.user, exchange.standing), consentsRequired: exchange.consentsRequired };
 }
 
 export async function uniauthPasskeyRegistrationOptions(c: C, userId: string) {
@@ -81,6 +83,9 @@ export async function uniauthVerifyPasskeyRegistration(c: C, userId: string) {
       locale: uniauthLocale(c),
     }),
   );
+  // A staff member's roles wake up with the first passkey, and UniAuth ends the sessions that had none (tokenVersion rises, on
+  // purpose): the mirror follows at once, and so do this product's refresh tokens; the person signs in again with the passkey.
+  if (await applyFromRpc(c.env, r.standing)) await revokeAllTokensForUser(c.env, userId);
   return c.json({ id: r.id, name: r.name }, 201);
 }
 

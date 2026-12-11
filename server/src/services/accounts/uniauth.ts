@@ -13,11 +13,14 @@ import type { AppEnv, Env } from '../../env';
 import { isUniqueViolation } from '../../lib/db';
 import { apiError } from '../../lib/http';
 import { nowIso } from '../../lib/time';
-import type { UniAuthResult, UniAuthUser } from '../../lib/uniauth';
+import type { UniAuthResult, UniAuthStanding, UniAuthUser } from '../../lib/uniauth';
+import { applyFromRpc, publicRestriction } from './standing';
+import { revokeAllTokensForUser } from './tokens';
+import { uniauthEnabled as enabled } from './standingMode';
 import { normalizeLanguage, requestedLanguage } from './i18n';
 import { getUser, getUserByEmail, nameColumns } from './users';
 
-export const uniauthEnabled = (env: Env): boolean => env.AUTH_BACKEND === 'uniauth';
+export const uniauthEnabled = enabled;
 
 /**
  * The language to pass as `locale` to the UniAuth RPCs that can send a mail (register, requestPasswordReset, changePassword,
@@ -37,10 +40,40 @@ export function uniauthLocale(c: Context<AppEnv>): 'zh-TW' | 'zh-HK' | 'en' | un
 /** The data of a successful RPC, or the API error for its code. */
 export function unwrapAuth<T>(r: UniAuthResult<T>): T {
   if (r.ok) return r.data;
-  return apiError((r.status >= 400 && r.status < 600 ? r.status : 503) as 400, r.code, r.extra);
+  return apiError((r.status >= 400 && r.status < 600 ? r.status : 503) as 400, r.code, errorExtra(r.code, r.extra));
 }
 
-export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
+/**
+ * A sign-in UniAuth refused because of a sanction (`auth.errAccountRestricted`) carries its kind, reason code, public note, end and
+ * appeal address flat. The app reads the same `restriction` object a locked session gets (`auth.errAccountDisabled` + `restriction`),
+ * and a security lock never shows a public note, whatever came in.
+ */
+function errorExtra(code: string, extra: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (code !== 'auth.errAccountRestricted' || !extra) return extra;
+  const kind = extra.kind === 'ban' || extra.kind === 'suspension' || extra.kind === 'security_lock' ? extra.kind : 'security_lock';
+  return {
+    restriction: publicRestriction({
+      kind,
+      reasonCode: typeof extra.reasonCode === 'string' ? extra.reasonCode : 'other',
+      publicNote: typeof extra.publicNote === 'string' ? extra.publicNote : null,
+      expiresAt: typeof extra.expiresAt === 'number' ? extra.expiresAt : null,
+      appealUrl: typeof extra.appealUrl === 'string' ? extra.appealUrl : null,
+    }),
+  };
+}
+
+/**
+ * The person's row for a sign-in UniAuth accepted. `standing` (the exchange result carries it) is written to the mirror in the same
+ * step, so the first request after the sign-in needs no UniAuth call; if it shows UniAuth's tokenVersion went up since the mirror
+ * last saw it, the person's other sessions here end before the new one starts.
+ */
+export async function mirrorUser(env: Env, au: UniAuthUser, standing?: UniAuthStanding): Promise<User> {
+  const row = await mirrorRow(env, au);
+  if (standing && (await applyFromRpc(env, standing))) await revokeAllTokensForUser(env, au.id);
+  return standing ? ((await getUser(env, au.id)) ?? row) : row;
+}
+
+async function mirrorRow(env: Env, au: UniAuthUser): Promise<User> {
   const db = createDb(env.DB);
   const email = au.email.trim().toLowerCase();
   const existing = await getUser(env, au.id);

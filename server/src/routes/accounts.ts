@@ -69,6 +69,10 @@ import {
 import { UUID_RE } from '../lib/uuid';
 import { nowIso } from '../lib/time';
 import { mirrorUser, uniauthEnabled, uniauthLocale, unwrapAuth } from '../services/accounts/uniauth';
+import { applyFromRpc, decide, fetchAndApply } from '../services/accounts/standing';
+import { mirrorMode } from '../services/accounts/standingMode';
+import { hostedCallback, hostedStart } from '../services/accounts/uniauthHosted';
+import { restrictedNow } from '../services/accounts/restriction';
 import {
   uniauthDeletePasskey,
   uniauthListPasskeys,
@@ -995,6 +999,16 @@ async function registerAtUniauth(c: C, body: Record<string, unknown>) {
   return c.json({ code: 'auth.registerSuccess' }, 201);
 }
 
+// Sign-in on UniAuth's hosted page (Firefox, a passkey-only account, "sign in with CycleUni"): services/accounts/uniauthHosted.ts.
+accountRoutes.get('/uniauth/start', rateLimit('login', RATES.login), async (c) => {
+  if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  return hostedStart(c);
+});
+accountRoutes.get('/uniauth/callback', rateLimit('login', RATES.login), async (c) => {
+  if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  return hostedCallback(c);
+});
+
 accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
   const { email, password, cf_turnstile_response: challenge } = await readJson(c.req);
   if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
@@ -1010,7 +1024,7 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
         clientIp: c.req.header('CF-Connecting-IP'),
       }),
     );
-    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user), false, exchange.consentsRequired);
+    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user, exchange.standing), false, exchange.consentsRequired);
   }
   // Per account too, not only per IP: a password guessed from many IPs.
   // Only wrong passwords count, so the owner's own sign-ins never use it up.
@@ -1096,7 +1110,13 @@ async function finishUniauthSignIn(
 accountRoutes.get('/terms', authMiddleware(), async (c) => {
   if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
   const { documents } = unwrapAuth(await c.env.AUTH!.getTerms());
-  const check = unwrapAuth(await c.env.AUTH!.checkSession({ userId: c.get('user')!.id }));
+  const userId = c.get('user')!.id;
+  if (mirrorMode(c.env)) {
+    // The page where the person reads the terms: asked live (not the row), and the answer refreshes the row.
+    const { mirror } = await fetchAndApply(c.env, userId);
+    return c.json({ documents, outdated: mirror ? decide(mirror, Date.now()).termsOutdated : false });
+  }
+  const check = unwrapAuth(await c.env.AUTH!.checkSession({ userId }));
   return c.json({ documents, outdated: check.consentsOutdated });
 });
 
@@ -1110,6 +1130,8 @@ accountRoutes.post('/terms', authMiddleware(), rateLimit('terms', RATES.password
     return { document, version };
   });
   const r = unwrapAuth(await c.env.AUTH!.acceptConsents({ userId: c.get('user')!.id, documents: list }));
+  // Write-through: the answer carries the new standing, so the next request is let in without asking UniAuth again.
+  await applyFromRpc(c.env, r.standing);
   return c.json({ code: 'auth.termsAccepted', missing: r.missing });
 });
 
@@ -1144,7 +1166,7 @@ accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
         clientIp: c.req.header('CF-Connecting-IP'),
       }),
     );
-    const mirrored = await mirrorUser(c.env, exchange.user);
+    const mirrored = await mirrorUser(c.env, exchange.user, exchange.standing);
     return finishUniauthSignIn(c, mirrored, true, exchange.consentsRequired);
   }
   const clientId = c.env.GOOGLE_CLIENT_ID;
@@ -2093,7 +2115,9 @@ accountRoutes.get('/users/:id', optionalAuthMiddleware(), platformRateLimit('pub
   // A switched-off, banned or never-activated account has no public face (a
   // squatted sign-up's name is whatever a stranger typed). A deleted one is
   // already anonymized and stays, for the orders and chats that link to it.
-  const hidden = !user.deletedAt && (!user.isActive || !!user.isBanned);
+  // A platform restriction in force hides the person too (mirror mode only; services/accounts/restriction.ts).
+  const restricted = mirrorMode(c.env) && restrictedNow({ ua_status: user.uaStatus, ua_restricted_until: user.uaRestrictedUntil });
+  const hidden = !user.deletedAt && (!user.isActive || !!user.isBanned || restricted);
   if (hidden && !c.get('user')?.isStaff) apiError(404, 'auth.errUserNotFound');
   return c.json(await serializePublicUser(c, user));
 });

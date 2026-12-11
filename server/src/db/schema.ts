@@ -158,10 +158,28 @@ export const users = sqliteTable('users', {
   siteLanguage: text('site_language').notNull().default(''),
   siteRegion: text('site_region').notNull().default(''),
   schoolPromptedAt: text('school_prompted_at'),
+  // The person's standing at UniAuth, mirrored (AUTH_BACKEND=uniauth; docs/uniauth-standing.md). NULL = never synced / local mode.
+  // Times are epoch milliseconds (compared with UniAuth's clock), unlike the ISO strings above. `uaVersion` is the gate a snapshot
+  // must pass; `uaCheckedAt` is the last successful getStanding (events do not set it).
+  uaVersion: integer('ua_version'),
+  uaCheckedAt: integer('ua_checked_at'),
+  uaStatus: text('ua_status', { enum: ['ok', 'locked', 'deleted'] }),
+  uaRestrictedUntil: integer('ua_restricted_until'),
+  uaRestriction: text('ua_restriction'),
+  uaStaff: text('ua_staff'),
+  uaTerms: text('ua_terms'),
+  uaTokenVersion: integer('ua_token_version'),
   // Set when the owner deletes the account; the row stays, anonymized.
   deletedAt: text('deleted_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+});
+
+/** Platform-wide values mirrored from UniAuth (today one row: 'terms', the current version of each document). */
+export const uaState = sqliteTable('ua_state', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at').notNull(),
 });
 
 export type User = InferSelectModel<typeof users>;

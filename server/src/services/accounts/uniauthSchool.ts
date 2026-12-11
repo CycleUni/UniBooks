@@ -19,7 +19,8 @@ import { isPlainEmail, isValidEduEmail, resolveSchoolFromEmail } from './edu';
 import { authSchoolId, localSchoolId, refreshSchoolMirror, syncSchoolMirror } from './schoolData';
 import { uniauthLocale, unwrapAuth } from './uniauth';
 import { activeRegions, getRegion } from '../../lib/region';
-import type { UniAuthSchoolStatus, UniAuthStudentIdRequestView } from '../../lib/uniauth';
+import type { UniAuthSchoolStatus, UniAuthStanding, UniAuthStudentIdRequestView } from '../../lib/uniauth';
+import { applyFromRpc } from './standing';
 
 type C = Context<AppEnv>;
 
@@ -52,17 +53,23 @@ export const UNIAUTH_SCHOOL_ERRORS = [
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
 const userIdOf = (c: C): string => c.get('user')!.id;
 
-/** After a call that changed their status: write it through, so the next read of the mirror is current. */
-const writeThrough = (c: C) =>
-  refreshSchoolMirror(c.env, userIdOf(c)).catch((e) =>
+/**
+ * After a call that changed their status: write it through, so the next read of the mirror is current. The answer's `standing`
+ * (docs/11 S9) moves the version and the staff/terms/school mirror at once; the status read that follows brings what a standing
+ * does not carry (the campus address, the student number). It is the person's own action, never the request path.
+ */
+const writeThrough = async (c: C, standing?: UniAuthStanding) => {
+  await applyFromRpc(c.env, standing);
+  await refreshSchoolMirror(c.env, userIdOf(c)).catch((e) =>
     console.error('[school] write-through failed', e instanceof Error ? e.message : 'unknown'),
   );
+};
 
 /** What every start-of-verification answers: the link was sent, or the address was the confirmed sign-in address and is verified. */
 async function startAnswer(c: C, input: { eduEmail?: string; regionCode?: string }) {
   const r = unwrapAuth(await c.env.AUTH!.startSchoolEmailVerification({ userId: userIdOf(c), ...input, locale: uniauthLocale(c) }));
   if (r.status === 'verified') {
-    await writeThrough(c);
+    await writeThrough(c, r.standing);
     return c.json({ code: 'acct.verifySuccess', edu_email: r.eduEmail });
   }
   return c.json({ code: 'acct.sentVerification', edu_email: r.eduEmail });
@@ -119,7 +126,7 @@ export async function uniauthVerifyGoogle(c: C) {
   const chal = await challengeStore(c.env, nonce).take();
   if (!chal || chal.type !== 'google_verify' || chal.userId !== userId || chal.challenge !== nonce) apiError(400, 'auth.errInvalidToken');
   const v = unwrapAuth(await c.env.AUTH!.verifySchoolEmailWithGoogle({ userId, credential, nonce }));
-  await writeThrough(c);
+  await writeThrough(c, v.standing);
   return c.json({ code: 'acct.verifySuccess', edu_email: v.eduEmail });
 }
 
@@ -127,8 +134,8 @@ export async function uniauthVerifyGoogle(c: C) {
 export async function uniauthUnbind(c: C) {
   const region = await getRegion(c);
   if (!region) apiError(400, 'sys.errUnknownRegion');
-  unwrapAuth(await c.env.AUTH!.unbindSchoolVerification({ userId: userIdOf(c), regionCode: region.code }));
-  await writeThrough(c);
+  const unbound = unwrapAuth(await c.env.AUTH!.unbindSchoolVerification({ userId: userIdOf(c), regionCode: region.code }));
+  await writeThrough(c, unbound.standing);
   return c.json({ code: 'acct.unbindSuccess' });
 }
 
@@ -253,13 +260,13 @@ export async function uniauthDeclareSchool(c: C) {
   const userId = userIdOf(c);
 
   if (skip === true) {
-    unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: null, skip: true }));
-    await writeThrough(c);
+    const declared = unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: null, skip: true }));
+    await writeThrough(c, declared.standing);
     return c.json({ ok: true });
   }
   if (school === null) {
-    unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: null }));
-    await writeThrough(c);
+    const cleared = unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: null }));
+    await writeThrough(c, cleared.standing);
     return c.json({ ok: true, school: null });
   }
   if (typeof school !== 'string' || !school.trim()) fieldErrors({ school: ['common.errValidation'] });
@@ -269,7 +276,7 @@ export async function uniauthDeclareSchool(c: C) {
     .bind(regionCode, code)
     .first<{ id: number; code: string }>();
   if (!row) fieldErrors({ school: ['common.errValidation'] });
-  unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: authSchoolId(regionCode, row.code) }));
-  await writeThrough(c);
+  const set = unwrapAuth(await c.env.AUTH!.declareSchool({ userId, regionCode, schoolId: authSchoolId(regionCode, row.code) }));
+  await writeThrough(c, set.standing);
   return c.json({ ok: true, school: row.code });
 }

@@ -17,7 +17,8 @@
  * every school row, inactive ones included (a verification outlives its school).
  */
 import type { Env } from '../../env';
-import type { UniAuthSchoolBrief, UniAuthSchoolStatus } from '../../lib/uniauth';
+import type { UniAuthSchoolBrief, UniAuthSchoolMethod, UniAuthSchoolStatus } from '../../lib/uniauth';
+import { mirrorMode } from './standingMode';
 
 /** Same test as services/accounts/uniauth.ts, repeated so this module stays free of an import cycle with users.ts and region.ts. */
 const uniauthEnabled = (env: Env): boolean => env.AUTH_BACKEND === 'uniauth';
@@ -71,10 +72,44 @@ export function invalidateSchoolIds(): void {
 
 // ------------------------------------------------------------------------ the mirror --
 
-/** Replace the user's mirror rows with what UniAuth says. Rows for schools this product has no row for are skipped. */
-export async function syncSchoolMirror(env: Env, userId: string, s: UniAuthSchoolStatus): Promise<void> {
+/** What the mirror is built from. `eduEmail` / `studentNumber` absent (a standing snapshot does not carry them): the columns are kept as they are. */
+export interface SchoolFacts {
+  promptedAt: number | null;
+  declared: { regionCode: string; schoolId: string; updatedAt: number }[];
+  verifications: {
+    regionCode: string;
+    schoolId: string;
+    method: UniAuthSchoolMethod;
+    verifiedAt: number;
+    lastReverifiedAt: number | null;
+    expiresAt: number | null;
+    active: boolean;
+    eduEmail?: string | null;
+    studentNumber?: string | null;
+  }[];
+}
+
+/**
+ * The version gate of a standing snapshot (docs/11 §7.1): every statement applies only while the user's `ua_version` is below
+ * `below` (NULL counts as below). An event is strict (below = its version); an RPC answer may repeat the version it already holds
+ * (below = version + 1). The `users` update of the standing comes last in its batch, so every statement here sees the old version.
+ */
+export interface VersionGate {
+  below: number;
+}
+
+const gateSql = (g: VersionGate | undefined): string =>
+  g ? ` AND EXISTS (SELECT 1 FROM users g WHERE g.id = ?1 AND (g.ua_version IS NULL OR g.ua_version < ${Math.trunc(g.below)}))` : '';
+
+/**
+ * The statements that make the user's mirror rows say what `s` says. Unchanged rows are not written (the upserts and the
+ * clean-up statements only touch a row that differs), so applying the same facts again costs reads but no writes. Rows for
+ * schools this product has no row for are skipped.
+ */
+export async function schoolMirrorStatements(env: Env, userId: string, s: SchoolFacts, gate?: VersionGate): Promise<D1PreparedStatement[]> {
   const ids = await loadSchoolIds(env);
   const now = new Date().toISOString();
+  const g = gateSql(gate);
   const stmts: D1PreparedStatement[] = [];
   const verifiedRegions: string[] = [];
   for (const v of s.verifications) {
@@ -82,32 +117,47 @@ export async function syncSchoolMirror(env: Env, userId: string, s: UniAuthSchoo
     if (schoolId === undefined) continue;
     const region = v.regionCode.toUpperCase();
     verifiedRegions.push(region);
+    const carried = v.eduEmail !== undefined;
     const email = v.eduEmail ? v.eduEmail.toLowerCase() : null;
     // UniAuth owns who holds an address: an older local row with it (legacy, another user) gives it up.
     if (email) {
       stmts.push(
         env.DB.prepare(
-          'UPDATE region_verifications SET edu_email = NULL WHERE edu_email = ?1 AND NOT (user_id = ?2 AND region_code = ?3)',
-        ).bind(email, userId, region),
+          `UPDATE region_verifications SET edu_email = NULL WHERE edu_email = ?2 AND NOT (user_id = ?1 AND region_code = ?3)${g}`,
+        ).bind(userId, email, region),
       );
     }
+    // An address or number that is not carried goes only when the method it belonged to changes.
+    const identity = carried
+      ? 'edu_email = excluded.edu_email, student_number = excluded.student_number,'
+      : `edu_email = CASE WHEN region_verifications.method IS NOT excluded.method THEN NULL ELSE region_verifications.edu_email END,
+         student_number = CASE WHEN region_verifications.method IS NOT excluded.method THEN NULL ELSE region_verifications.student_number END,`;
+    const identityDiffers = carried
+      ? 'OR region_verifications.edu_email IS NOT excluded.edu_email OR region_verifications.student_number IS NOT excluded.student_number'
+      : '';
     stmts.push(
       env.DB.prepare(
         `INSERT INTO region_verifications
            (user_id, region_code, school_id, edu_email, method, student_number, is_manual_verification, verified_at, last_reverified_at, expires_at, is_active, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE EXISTS (SELECT 1 FROM regions WHERE code = ?2)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE EXISTS (SELECT 1 FROM regions WHERE code = ?2)${g}
          ON CONFLICT (user_id, region_code) DO UPDATE SET
-           school_id = excluded.school_id, edu_email = excluded.edu_email, method = excluded.method,
-           student_number = excluded.student_number, is_manual_verification = excluded.is_manual_verification,
+           school_id = excluded.school_id, ${identity} method = excluded.method,
+           is_manual_verification = excluded.is_manual_verification,
            verified_at = excluded.verified_at, last_reverified_at = excluded.last_reverified_at,
-           expires_at = excluded.expires_at, is_active = excluded.is_active`,
+           expires_at = excluded.expires_at, is_active = excluded.is_active
+         WHERE region_verifications.school_id IS NOT excluded.school_id OR region_verifications.method IS NOT excluded.method
+           OR region_verifications.is_manual_verification IS NOT excluded.is_manual_verification
+           OR region_verifications.verified_at IS NOT excluded.verified_at
+           OR region_verifications.last_reverified_at IS NOT excluded.last_reverified_at
+           OR region_verifications.expires_at IS NOT excluded.expires_at OR region_verifications.is_active IS NOT excluded.is_active
+           ${identityDiffers}`,
       ).bind(
         userId,
         region,
         schoolId,
         email,
         v.method,
-        v.studentNumber,
+        v.studentNumber ?? null,
         v.method === 'student_id' || v.method === 'staff' ? 1 : 0,
         iso(v.verifiedAt),
         iso(v.lastReverifiedAt),
@@ -119,7 +169,7 @@ export async function syncSchoolMirror(env: Env, userId: string, s: UniAuthSchoo
   }
   stmts.push(
     env.DB.prepare(
-      'UPDATE region_verifications SET is_active = 0 WHERE user_id = ?1 AND region_code NOT IN (SELECT value FROM json_each(?2))',
+      `UPDATE region_verifications SET is_active = 0 WHERE user_id = ?1 AND is_active = 1 AND region_code NOT IN (SELECT value FROM json_each(?2))${g}`,
     ).bind(userId, JSON.stringify(verifiedRegions)),
   );
   const declaredRegions: string[] = [];
@@ -131,26 +181,32 @@ export async function syncSchoolMirror(env: Env, userId: string, s: UniAuthSchoo
     stmts.push(
       env.DB.prepare(
         `INSERT INTO user_schools (user_id, region_code, school_id, created_at, updated_at)
-         SELECT ?1, ?2, ?3, ?4, ?4 WHERE EXISTS (SELECT 1 FROM regions WHERE code = ?2)
-         ON CONFLICT (user_id, region_code) DO UPDATE SET school_id = excluded.school_id, updated_at = excluded.updated_at`,
+         SELECT ?1, ?2, ?3, ?4, ?4 WHERE EXISTS (SELECT 1 FROM regions WHERE code = ?2)${g}
+         ON CONFLICT (user_id, region_code) DO UPDATE SET school_id = excluded.school_id, updated_at = excluded.updated_at
+         WHERE user_schools.school_id IS NOT excluded.school_id OR user_schools.updated_at IS NOT excluded.updated_at`,
       ).bind(userId, region, schoolId, iso(d.updatedAt) ?? now),
     );
   }
   stmts.push(
-    env.DB.prepare('DELETE FROM user_schools WHERE user_id = ?1 AND region_code NOT IN (SELECT value FROM json_each(?2))').bind(
+    env.DB.prepare(`DELETE FROM user_schools WHERE user_id = ?1 AND region_code NOT IN (SELECT value FROM json_each(?2))${g}`).bind(
       userId,
       JSON.stringify(declaredRegions),
     ),
   );
   if (s.promptedAt !== null) {
     stmts.push(
-      env.DB.prepare('UPDATE users SET school_prompted_at = ?2 WHERE id = ?1 AND school_prompted_at IS NOT ?2').bind(
+      env.DB.prepare(`UPDATE users SET school_prompted_at = ?2 WHERE id = ?1 AND school_prompted_at IS NOT ?2${g}`).bind(
         userId,
         iso(s.promptedAt),
       ),
     );
   }
-  await env.DB.batch(stmts);
+  return stmts;
+}
+
+/** Replace the user's mirror rows with what UniAuth says (getSchoolStatus: the own screens, write-through after an RPC). */
+export async function syncSchoolMirror(env: Env, userId: string, s: UniAuthSchoolStatus): Promise<void> {
+  await env.DB.batch(await schoolMirrorStatements(env, userId, s));
 }
 
 const recent = new Map<string, number>();
@@ -222,7 +278,8 @@ async function briefKeys(env: Env, b: UniAuthSchoolBrief | undefined): Promise<S
  */
 export async function probeSchoolMirror(env: Env, userIds: readonly string[]): Promise<boolean> {
   let changed = false;
-  if (!uniauthEnabled(env) || !env.AUTH) return changed;
+  // Mirror mode: events, refresh and sign-in keep the mirror current (docs/11 §7); no batch call on a read.
+  if (!uniauthEnabled(env) || !env.AUTH || mirrorMode(env)) return changed;
   try {
     const now = Date.now();
     const stale = [...new Set(userIds.filter(Boolean))].filter((id) => now - (probed.get(id) ?? 0) > PROBE_TTL_MS);

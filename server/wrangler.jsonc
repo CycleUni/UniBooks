@@ -110,6 +110,9 @@
     "DEFAULT_REGION": "TW",
     // "local" = UniBooks' own accounts (today); "uniauth" = sign in through UniAuth (the uniauth Worker must be deployed).
     "AUTH_BACKEND": "local",
+    // With AUTH_BACKEND "uniauth": "legacy" (default) asks UniAuth per request through short caches and compares the local mirror of
+    // its answer on a sample; "mirror" answers from the mirror alone. Switch after the mismatch log stays empty (docs/uniauth-standing.md).
+    "UA_STANDING": "legacy",
     "SITE_ORIGIN": "https://unibooks.app",
     "CF_ACCOUNT_ID": "b74f839e7706a8d8e249168846802c14",
     "R2_PUBLIC_URL": "https://assets.unibooks.app",

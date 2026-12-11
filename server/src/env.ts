@@ -59,6 +59,10 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   /** "uniauth": password and Google sign-in go through the AUTH service (UniAuth); anything else: UniBooks' own. */
   AUTH_BACKEND?: string;
+  /** "mirror": the request path reads UniAuth's standing from the local mirror (no RPC). Anything else (default): the old per-request path, with a sampled comparison. See services/accounts/standingMode.ts. */
+  UA_STANDING?: string;
+  /** Share of requests (0 to 1) compared with the mirror in legacy mode; default 0.01. */
+  UA_STANDING_SAMPLE?: string;
   /** UniAuth RPC (UniBooksClient entrypoint). See lib/uniauth.ts. */
   AUTH?: UniAuthRpc;
   /** Only when the ISBNNET service binding is unavailable (e.g. local dev). */
