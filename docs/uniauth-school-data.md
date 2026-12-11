@@ -56,3 +56,14 @@ Switched off under uniauth so nothing runs twice: the 30-day expiry reminder and
 ## Fixed errors
 
 `UNIAUTH_SCHOOL_ERRORS` in `services/accounts/uniauthSchool.ts` lists the codes UniAuth sends through, so the client i18n key scan sees them; each has a text in en, zh-TW and zh-HK.
+
+## With `UA_STANDING=mirror`
+
+The standing snapshot (`school`: `promptedAt`, declared schools, verifications without e-mail or student number) is applied to the same mirror tables by `schoolMirrorStatements` under the version gate (an older snapshot cannot undo a newer one; unchanged rows are not written; `edu_email` and `student_number` are kept, because the snapshot does not carry them). In this mode:
+
+- `probeSchoolMirror` and the `/me` `getSchoolStatus` refresh do nothing; the events, the sign-in result and the school RPC results carry the snapshot.
+- The school actions (`declareSchool`, verification start/Google/unbind) apply the returned `standing`, then still read `getSchoolStatus` once, because that is where the campus address and student number come from. That is a user action, not the request path. The drive claim still reads `getSchoolStatus` at claim time.
+- School events no longer cause a `getSchoolStatus` read; an event without a snapshot (older UniAuth) is answered by `getStanding`.
+- Expiry is still judged at read time from `expires_at`.
+
+In the default `legacy` mode everything in the sections above is unchanged; the snapshot is applied to the mirror in addition (kept warm), but the probes and reads decide.
