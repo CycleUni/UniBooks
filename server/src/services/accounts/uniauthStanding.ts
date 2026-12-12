@@ -8,7 +8,7 @@
  * never remembered so accepting takes effect on the next request. A UniAuth that cannot answer fails open (nothing is
  * remembered, the next request asks again): an outage must not lock everybody out. Other isolates catch up within the TTL;
  * the events (queues/uniauthEvents.ts) drop this isolate's entry at once.
- * The local row stays authoritative for a local denial (isActive, isBanned, deletedAt): this check only adds UniAuth's.
+ * The local row stays authoritative for a local denial (isActive, deletedAt): this check only adds UniAuth's.
  */
 import type { Env } from '../../env';
 

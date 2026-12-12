@@ -82,10 +82,10 @@ describe("a platform restriction hides the seller's listings (decision C4), and 
     expect(await feed(e(), id)).toBe(1);
   });
 
-  it('a seller banned or switched off here is hidden as well (the union), and the other sellers are untouched', async () => {
+  it('a seller switched off here is hidden as well (the union), and the other sellers are untouched', async () => {
     const banned = await seller('banned-local@example.com');
     const fine = await seller('fine@example.com');
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(banned).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(banned).run();
     expect(await feed(e(), banned)).toBe(0);
     expect(await feed(e(), fine)).toBe(1);
   });

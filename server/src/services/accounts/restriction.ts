@@ -1,6 +1,6 @@
 /**
  * Who may be seen selling, once the mirror is the authority (UA_STANDING=mirror; UniAuth docs/08 §D.3, decision C4).
- * A seller is hidden while their account is switched off or banned in UniBooks, or while UniAuth's platform restriction (a ban, a
+ * A seller is hidden while their account is switched off in UniBooks, or while UniAuth's platform restriction (a ban, a
  * suspension or a security lock, whichever kind) is in force by this Worker's clock:
  *
  *   users.ua_status = 'locked' AND (users.ua_restricted_until IS NULL OR users.ua_restricted_until > :now)
@@ -25,7 +25,7 @@ export const platformRestrictedSql = (alias: string, now: number): string =>
  */
 export function sellerShownSql(env: Env, idExpr: string, now: number = Date.now()): string {
   if (!mirrorMode(env)) return '1';
-  return `NOT EXISTS (SELECT 1 FROM users sv WHERE sv.id = ${idExpr} AND (sv.is_active = 0 OR sv.is_banned = 1 OR ${platformRestrictedSql('sv', now)}))`;
+  return `NOT EXISTS (SELECT 1 FROM users sv WHERE sv.id = ${idExpr} AND (sv.is_active = 0 OR ${platformRestrictedSql('sv', now)}))`;
 }
 
 /** The same for a Drizzle column (`listings.sellerId`). */
@@ -50,3 +50,13 @@ export function restrictedNow(row: { ua_status: string | null; ua_restricted_unt
 /** A scheduled mail does not go to a person UniAuth has restricted now (mirror mode; `1` otherwise). For queries over `users`. */
 export const notRestricted = (env: Env, now: number = Date.now()): SQL =>
   mirrorMode(env) ? sql.raw(`NOT ${platformRestrictedSql('users', now)}`) : sql`1`;
+
+/**
+ * Whether a full `users` row says UniAuth has the person restricted now, in mirror mode (`false` outside it: nothing about who may
+ * be picked or shown changes until UA_STANDING=mirror). The check for a single row read through Drizzle.
+ */
+export const userRestricted = (
+  env: Env,
+  row: { uaStatus: string | null; uaRestrictedUntil: number | null },
+  now: number = Date.now(),
+): boolean => mirrorMode(env) && restrictedNow({ ua_status: row.uaStatus, ua_restricted_until: row.uaRestrictedUntil }, now);

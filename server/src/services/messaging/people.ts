@@ -19,7 +19,6 @@ export interface Person {
   displayName: string;
   publicAvatarUrl: string;
   isActive: boolean;
-  isBanned: boolean;
   /** UniAuth's platform restriction is in force (UA_STANDING=mirror only; services/accounts/restriction.ts). */
   restricted: boolean;
   deleted: boolean;
@@ -58,7 +57,6 @@ export function toPerson(row: Row): Person {
     displayName: displayNameOf(row),
     publicAvatarUrl: showAvatar ? str(row.avatar_url) : '',
     isActive: flag(row.is_active, true),
-    isBanned: flag(row.is_banned, false),
     restricted: false,
     deleted: !!row.deleted_at,
     isStaff: row.role === 'staff' || row.role === 'admin',
@@ -94,9 +92,9 @@ export async function loadPerson(env: Env, id: string): Promise<Person | null> {
   return (await loadPeople(env, [id])).get(id) ?? null;
 }
 
-/** Whether the account can currently use chat: active, not banned, not deleted. */
+/** Whether the account can currently use chat: active, not restricted, not deleted. */
 export function isUsable(p: Person | null | undefined): p is Person {
-  return !!p && p.isActive && !p.isBanned && !p.restricted && !p.deleted;
+  return !!p && p.isActive && !p.restricted && !p.deleted;
 }
 
 export interface UserSchoolInfo {

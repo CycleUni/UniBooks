@@ -159,20 +159,20 @@ describe('a lock', () => {
     ).toBe(0);
   });
 
-  it('a locally switched-off or banned account is refused too; platform and local denials are a union', async () => {
+  it('a locally switched-off account is refused too; platform and local denials are a union', async () => {
     const ok = countingAuth();
     const e = mirrorEnv(ok.AUTH);
     const off = await person('off@example.com');
     await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(off.id).run();
     expect((await req('/api/v1/auth/me/notifications', off.token, e)).status).toBe(401);
 
-    // Locked at UniAuth AND banned here; UniAuth then unlocks: the local ban still holds.
+    // Locked at UniAuth AND switched off here; UniAuth then unlocks: the local switch-off still holds.
     const both = await person('both@example.com', { status: 'locked', restriction: LOCK, version: 2 });
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(both.id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(both.id).run();
     expect((await req('/api/v1/auth/me/notifications', both.token, e)).status).toBe(401);
     await seedMirror(both.id, snap(both.id, { version: 3 }));
     expect((await req('/api/v1/auth/me/notifications', both.token, e)).status).toBe(401);
-    await env.DB.prepare('UPDATE users SET is_banned = 0 WHERE id = ?').bind(both.id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(both.id).run();
     expect((await req('/api/v1/auth/me/notifications', both.token, e)).status).toBe(200);
   });
 });

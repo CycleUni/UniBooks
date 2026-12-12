@@ -41,6 +41,7 @@ import { writeAudit, changedFields } from '../services/admin/audit';
 import { likeContains } from '../services/admin/scope';
 import { resolveLanguage } from '../services/accounts/i18n';
 import { displayName } from '../services/accounts/users';
+import { userRestricted } from '../services/accounts/restriction';
 import { coverUrlFor } from '../services/catalog/covers';
 import { findOrCreateBook } from '../services/catalog/books';
 import { regionCategories } from '../services/listings/places';
@@ -295,7 +296,7 @@ driveRoutes.post('/:id/staff', async (c) => {
   if (!email) fieldErrors({ email: ['common.errValidation'] });
   const db = createDb(c.env.DB);
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  if (!user || user.deletedAt || !user.isActive || user.isBanned) apiError(404, 'drive.errStaffNotFound');
+  if (!user || user.deletedAt || !user.isActive || userRestricted(c.env, user)) apiError(404, 'drive.errStaffNotFound');
   await db
     .insert(bookDriveStaff)
     .values({ driveId: drive.id, userId: user.id, addedById: c.get('user')!.id, createdAt: nowIso() })

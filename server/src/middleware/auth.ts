@@ -26,7 +26,7 @@ import type { UniAuthRestriction } from '../lib/uniauth';
 
 /**
  * Resolve the access token to a *current* user row. The token carries only
- * the user id: whether the account is still active, banned, or staff is read
+ * the user id: whether the account is still active, restricted, or staff is read
  * from D1 on every request, so a ban or demotion takes effect immediately
  * rather than when the 15-minute token runs out.
  * AUTH_BACKEND=uniauth: staff and admin power come from UniAuth's staff roles instead of `users.role`
@@ -45,11 +45,11 @@ async function resolveUser(c: Parameters<MiddlewareHandler<AppEnv>>[0], token: s
   }
   const db = createDb(c.env.DB);
   const [row] = await db
-    .select({ id: users.id, email: users.email, role: users.role, isActive: users.isActive, isBanned: users.isBanned })
+    .select({ id: users.id, email: users.email, role: users.role, isActive: users.isActive })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
-  if (!row || !row.isActive || row.isBanned) return null;
+  if (!row || !row.isActive) return null;
   const authority = await effectiveStaff(c.env, row.id);
   if (authority) {
     return {
@@ -97,10 +97,10 @@ async function resolveFromMirror(c: Context<AppEnv>, token: string, checkTerms: 
     if (e instanceof InvalidTokenError) return null;
     throw e;
   }
-  const row = await c.env.DB.prepare(`SELECT id, email, role, is_active, is_banned, ${MIRROR_SELECT} FROM users WHERE id = ?1`)
+  const row = await c.env.DB.prepare(`SELECT id, email, role, is_active, ${MIRROR_SELECT} FROM users WHERE id = ?1`)
     .bind(userId)
-    .first<MirrorRow & { id: string; email: string; role: 'user' | 'staff' | 'admin'; is_active: number; is_banned: number }>();
-  if (!row || !row.is_active || row.is_banned) return null;
+    .first<MirrorRow & { id: string; email: string; role: 'user' | 'staff' | 'admin'; is_active: number }>();
+  if (!row || !row.is_active) return null;
   let m = rowToMirror(row.id, row);
   let raised = false;
   const now = Date.now();

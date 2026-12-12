@@ -92,7 +92,7 @@ describe('emails', () => {
     expect(mail?.text).toContain('<b>Mac</b>');
     expect(mail?.html).not.toContain('<b>Mac</b>');
     expect(mail?.text).toContain(BASE + '/account/settings');
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     expect(await buildEmail({ type: 'passkey_added', user_id: id, passkey_name: 'x' }, env)).toBeNull();
   });
 
@@ -209,9 +209,9 @@ describe('emails', () => {
     expect(push?.body).not.toContain('《經濟學原理》');
   });
 
-  it('a banned user is not emailed notifications', async () => {
+  it('a switched-off user is not emailed notifications', async () => {
     const id = await createUser('banned-mail@example.com');
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     const reminder = {
       type: 'meetup_reminder' as const,
       user_id: id,

@@ -194,7 +194,7 @@ describe('GET /auth/uniauth/callback', () => {
     expect(res.headers.get('Location')).toBe(`/terms?returnUrl=${encodeURIComponent('/sell?a=1')}`);
   });
 
-  it('a person banned here is refused after UniAuth accepted them', async () => {
+  it('a person switched off here is refused after UniAuth accepted them', async () => {
     const nonceRef = { value: '' };
     const id = await createUser('hosted-4@example.com');
     const auth = countingAuth({
@@ -203,7 +203,7 @@ describe('GET /auth/uniauth/callback', () => {
     const e = mirrorEnv(auth.AUTH);
     const s = await start(e);
     nonceRef.value = s.loc.searchParams.get('nonce')!;
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     const res = await go(e, s.cookie.value, { code: 'c', state: s.loc.searchParams.get('state')! });
     expect(res.headers.get('Location')).toMatch(/^\/login\?sso_error=(disabled|failed)$/);
   });

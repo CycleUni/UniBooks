@@ -282,7 +282,6 @@ accountRoutes.post('/register', rateLimit('register', RATES.register), async (c)
         passwordHash: null,
         role: 'user',
         isActive: 0,
-        isBanned: 0,
         createdAt: now,
         updatedAt: now,
       })
@@ -363,7 +362,6 @@ accountRoutes.post('/verify-registration', rateLimit('activate', RATES.login), a
   if (!record) apiError(400, 'auth.errInvalidToken');
   const user = await getUser(c.env, record.userId);
   if (!user || user.deletedAt) apiError(400, 'auth.errInvalidToken');
-  if (user.isBanned) apiError(403, 'auth.errAccountDisabled');
 
   if (record.used) {
     if (!user.isActive) apiError(400, 'auth.errInvalidToken');
@@ -1210,7 +1208,6 @@ accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
           avatarUrl,
           role: 'user',
           isActive: 1,
-          isBanned: 0,
           createdAt: now,
           updatedAt: now,
         })
@@ -2112,12 +2109,12 @@ accountRoutes.get('/users/:id', optionalAuthMiddleware(), platformRateLimit('pub
   const id = c.req.param('id');
   const user = UUID_RE.test(id) ? await getUser(c.env, id) : null;
   if (!user) apiError(404, 'auth.errUserNotFound');
-  // A switched-off, banned or never-activated account has no public face (a
+  // A switched-off or never-activated account has no public face (a
   // squatted sign-up's name is whatever a stranger typed). A deleted one is
   // already anonymized and stays, for the orders and chats that link to it.
   // A platform restriction in force hides the person too (mirror mode only; services/accounts/restriction.ts).
   const restricted = mirrorMode(c.env) && restrictedNow({ ua_status: user.uaStatus, ua_restricted_until: user.uaRestrictedUntil });
-  const hidden = !user.deletedAt && (!user.isActive || !!user.isBanned || restricted);
+  const hidden = !user.deletedAt && (!user.isActive || restricted);
   if (hidden && !c.get('user')?.isStaff) apiError(404, 'auth.errUserNotFound');
   return c.json(await serializePublicUser(c, user));
 });

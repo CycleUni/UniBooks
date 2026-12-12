@@ -464,10 +464,10 @@ describe.skipIf(!schemaReady)('cron jobs', () => {
     expect(reminders.every((m) => m.meetup_time === meetupTime)).toBe(true);
   });
 
-  it('a banned user gets neither meetup reminders nor waitlist emails', async () => {
+  it('a switched-off user gets neither meetup reminders nor waitlist emails', async () => {
     const seller = await makeUser('seller');
     const buyer = await makeUser('buyer');
-    await db.update(users).set({ isBanned: 1 }).where(eq(users.id, buyer.id));
+    await db.update(users).set({ isActive: 0 }).where(eq(users.id, buyer.id));
     const l = await makeListing(seller.id);
     const id = crypto.randomUUID();
     await db.insert(orders).values({
