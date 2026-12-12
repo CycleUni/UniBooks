@@ -13,13 +13,19 @@ const envDir = path.join(__dirname, '../src/environments');
 const SHARED_KEYS = ['R2_PUBLIC_URL', 'GOOGLE_CLIENT_ID', 'SENTRY_DSN', 'TURNSTILE_SITE_KEY', 'CLARITY_PROJECT_ID'];
 const SERVER_DIR = path.join(__dirname, '../../server');
 const PRODUCTION = process.argv.includes('--production');
+// --staging: read env.staging.vars (server/wrangler.jsonc; wrangler does not inherit vars) instead of the production ones, so a staging
+// build never carries the production Sentry DSN, Google client id or Clarity id. Used by `npm run build:staging`.
+const STAGING = process.argv.includes('--staging');
 
 function readWranglerVars() {
   const file = path.join(SERVER_DIR, 'wrangler.jsonc');
   if (!fs.existsSync(file)) return {};
   // JSON with whole-line // comments (URLs inside strings are left alone).
   const json = fs.readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '');
-  return JSON.parse(json).vars || {};
+  const config = JSON.parse(json);
+  if (!STAGING) return config.vars || {};
+  if (!config.env?.staging?.vars) throw new Error('--staging: server/wrangler.jsonc has no env.staging.vars');
+  return config.env.staging.vars;
 }
 
 function readDevVars() {

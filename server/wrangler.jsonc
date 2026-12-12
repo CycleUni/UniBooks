@@ -143,5 +143,99 @@
     "traces": {
       "enabled": true
     }
+  },
+
+  // STAGING: `wrangler deploy --env staging` (npm run deploy:staging). wrangler does not inherit bindings or vars into an environment,
+  // so each is repeated with its own "-staging" name; nothing here touches a production resource. Hostname (a placeholder, change it
+  // here and in UniAuth's clients.allowedOrigins if yours differs): https://staging.unibooks.app. Scheme and limits: UniAuth
+  // docs/04-deployment.md section 9. Keep this file strict JSON apart from whole-line // comments (client/scripts/set-env.js parses it).
+  "env": {
+    "staging": {
+      "name": "unibooks-staging",
+      "workers_dev": false,
+      "routes": [{ "pattern": "staging.unibooks.app", "custom_domain": true }],
+      "assets": {
+        "directory": "../client/dist/unibooks/browser",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/api/*", "/*/book"]
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "unibooks-staging", "migrations_dir": "src/db/migrations" },
+        { "binding": "DB_ADS", "database_name": "unibooks-ads-staging", "migrations_dir": "src/db/ads-migrations" }
+      ],
+      "kv_namespaces": [{ "binding": "KV" }],
+      "r2_buckets": [
+        { "binding": "R2", "bucket_name": "unibooks-assets-staging" },
+        { "binding": "R2_PRIVATE", "bucket_name": "unibooks-private-staging" }
+      ],
+      "analytics_engine_datasets": [
+        { "binding": "AD_EVENTS", "dataset": "unibooks_ad_events_staging" },
+        { "binding": "ACTIVITY_EVENTS", "dataset": "unibooks_activity_staging" }
+      ],
+      "ratelimits": [
+        { "name": "AD_STATS_LIMIT", "namespace_id": "1101", "simple": { "limit": 60, "period": 60 } },
+        { "name": "AD_LIST_LIMIT", "namespace_id": "1102", "simple": { "limit": 120, "period": 60 } },
+        { "name": "API_READ_LIMIT", "namespace_id": "1103", "simple": { "limit": 1500, "period": 60 } },
+        { "name": "API_WRITE_LIMIT", "namespace_id": "1104", "simple": { "limit": 300, "period": 60 } },
+        { "name": "CACHE_BYPASS_LIMIT", "namespace_id": "1105", "simple": { "limit": 20, "period": 60 } },
+        { "name": "LIMIT_30_PER_MIN", "namespace_id": "1106", "simple": { "limit": 30, "period": 60 } },
+        { "name": "LIMIT_60_PER_MIN", "namespace_id": "1107", "simple": { "limit": 60, "period": 60 } },
+        { "name": "LIMIT_120_PER_MIN", "namespace_id": "1108", "simple": { "limit": 120, "period": 60 } },
+        { "name": "LIMIT_600_PER_MIN", "namespace_id": "1109", "simple": { "limit": 600, "period": 60 } }
+      ],
+      "services": [
+        // The ISBN resolver is stateless and shared with production; AUTH is the STAGING UniAuth Worker.
+        { "binding": "ISBNNET", "service": "isbnnet-resolver" },
+        { "binding": "AUTH", "service": "uniauth-staging", "entrypoint": "UniBooksClient" }
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "CHAT_ROOM", "class_name": "ChatRoom" },
+          { "name": "USER_HUB", "class_name": "UserHub" },
+          { "name": "ORDER_LOCK", "class_name": "OrderLock" },
+          { "name": "RATE_LIMITER", "class_name": "RateLimiter" },
+          { "name": "CHALLENGE_STORE", "class_name": "ChallengeStore" }
+        ]
+      },
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["ChatRoom", "UserHub", "OrderLock", "RateLimiter"] },
+        { "tag": "v2", "new_sqlite_classes": ["ChallengeStore"] }
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "EMAIL_QUEUE", "queue": "unibooks-email-staging" },
+          { "binding": "PUSH_QUEUE", "queue": "unibooks-push-staging" }
+        ],
+        "consumers": [
+          { "queue": "unibooks-email-staging", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 },
+          { "queue": "unibooks-push-staging", "max_batch_size": 20, "max_batch_timeout": 10, "max_retries": 3 },
+          // UniAuth staging's events queue; create its DLQ first: wrangler queues create uniauth-events-unibooks-dlq-staging
+          { "queue": "uniauth-events-unibooks-staging", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "uniauth-events-unibooks-dlq-staging" }
+        ]
+      },
+      "triggers": { "crons": ["0 */6 * * *", "*/30 * * * *", "0 3 * * *"] },
+      "observability": { "logs": { "enabled": true, "invocation_logs": true }, "traces": { "enabled": true } },
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "DEFAULT_REGION": "TW",
+        // Runbook 3.2: the staging product runs on UniAuth, and starts on "legacy" (the shadow comparison) before "mirror".
+        "AUTH_BACKEND": "uniauth",
+        "UA_STANDING": "legacy",
+        "SITE_ORIGIN": "https://staging.unibooks.app",
+        "R2_PUBLIC_URL": "",
+        "ALLOWED_IMAGE_HOSTS": "",
+        "DEFAULT_FROM_EMAIL": "services@unibooks.app",
+        // Fill in a staging Google web client id whose authorized origins include https://staging.unibooks.app; empty = Google sign-in off.
+        "GOOGLE_CLIENT_ID": "",
+        "SENTRY_DSN": "",
+        // Empty: the ad statistics (Analytics Engine SQL API) are off in staging.
+        "CF_ACCOUNT_ID": "",
+        // Cloudflare's published always-passes Turnstile TEST key (public). Pair it with the test secret as TURNSTILE_SECRET_KEY
+        // (wrangler secret put TURNSTILE_SECRET_KEY --env staging): 1x0000000000000000000000000000000AA. UniAuth staging uses the same pair.
+        "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+        "CLARITY_PROJECT_ID": ""
+      }
+    }
   }
 }
