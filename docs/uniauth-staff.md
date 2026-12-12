@@ -37,7 +37,7 @@ UniAuth cannot enforce passkeys inside UniBooks (the RPC receives only a `userId
 
 1. Import users and the school master into UniAuth first (`staff_roles` has foreign keys to users, regions and schools); see the account and school migrations.
 2. Run the staff-role migration (`UniAuth/api/scripts/migrate-staff-roles.mjs` over `users WHERE role != 'user'` and `staff_managed_regions`), resolve every conflict, apply `staff-import.sql`, and check with `GET /admin/staff`. Staff with no managed region are not granted (they see nothing today): list them from the report notes. The tool does not make anyone a `platform_admin`; decide that by hand.
-3. Deploy this UniBooks version **with `AUTH_BACKEND=local`** (nothing changes yet). Confirm the queue `uniauth-events-unibooks` is bound, so `staff.changed` reaches the consumer.
+3. Deploy this UniBooks version **with `AUTH_BACKEND=local`** (nothing changes yet). Confirm the queue `uniauth-events-unibooks` is bound, so `staff.changed` reaches the consumer. Its consumer retries 5 times and then moves the message to the dead-letter queue `uniauth-events-unibooks-dlq`; create that queue before deploying (`wrangler queues create uniauth-events-unibooks-dlq`, once per account), otherwise the deploy fails.
 4. Switch `AUTH_BACKEND=uniauth` only when step 2's grants are in place: from that request on the local role is ignored. A person without a UniAuth grant loses admin power immediately.
 5. After the switch, change roles only in the UniAuth admin. Keep `users.role` and `staff_managed_regions` unchanged for a release as the rollback record.
 

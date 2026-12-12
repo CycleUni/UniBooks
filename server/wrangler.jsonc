@@ -90,8 +90,9 @@
     "consumers": [
       { "queue": "unibooks-email", "max_batch_size": 10, "max_batch_timeout": 0, "max_retries": 5 },
       { "queue": "unibooks-push", "max_batch_size": 20, "max_batch_timeout": 10, "max_retries": 3 },
-      // Events from UniAuth (the uniauth Worker produces into this queue).
-      { "queue": "uniauth-events-unibooks", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5 }
+      // Events from UniAuth (the uniauth Worker produces into this queue). After 5 failed attempts a message goes to the
+      // dead-letter queue; create it first: wrangler queues create uniauth-events-unibooks-dlq
+      { "queue": "uniauth-events-unibooks", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "uniauth-events-unibooks-dlq" }
     ]
   },
 
