@@ -6,7 +6,6 @@
     "ng": "ng",
     "start": "nodemon",
     "build": "node scripts/fetch-passkey-icons.js && node --env-file-if-exists=production.env scripts/set-env.js --production && ng build --stats-json && ts-node --project scripts/tsconfig.scripts.json scripts/build-region-html.ts && node --env-file-if-exists=production.env scripts/set-env.js --production --headers",
-    "build:staging": "node scripts/fetch-passkey-icons.js && node --env-file-if-exists=production.env scripts/set-env.js --production --staging && ng build --stats-json && ts-node --project scripts/tsconfig.scripts.json scripts/build-region-html.ts && node --env-file-if-exists=production.env scripts/set-env.js --production --staging --headers",
     "watch": "node --env-file-if-exists=.env scripts/set-env.js && ng build --watch --configuration development",
     "test": "node --env-file-if-exists=.env scripts/set-env.js && ng test",
     "icons": "node scripts/generate-icons.js",
