@@ -14,7 +14,7 @@ import { isUniqueViolation } from '../../lib/db';
 import { apiError } from '../../lib/http';
 import { nowIso } from '../../lib/time';
 import type { UniAuthResult, UniAuthStanding, UniAuthUser } from '../../lib/uniauth';
-import { applyFromRpc, publicRestriction } from './standing';
+import { applyFromRpc, mirrorLocale, publicRestriction } from './standing';
 import { revokeAllTokensForUser } from './tokens';
 import { uniauthEnabled as enabled } from './standingMode';
 import { normalizeLanguage, requestedLanguage } from './i18n';
@@ -86,6 +86,7 @@ async function mirrorRow(env: Env, au: UniAuthUser): Promise<User> {
         apiError(409, 'common.errConflict');
       }
     }
+    await mirrorLocale(env, au.id, existing.uaLocale, au.locale);
     return (await getUser(env, au.id)) ?? existing;
   }
   if (await getUserByEmail(env, email)) apiError(409, 'common.errConflict');
@@ -100,6 +101,8 @@ async function mirrorRow(env: Env, au: UniAuthUser): Promise<User> {
         name: au.displayName,
         passwordHash: null,
         avatarUrl: au.avatarUrl ?? '',
+        siteLanguage: au.locale,
+        uaLocale: au.locale,
         role: 'user',
         isActive: 1,
         isBanned: 0,

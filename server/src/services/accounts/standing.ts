@@ -231,13 +231,14 @@ export interface Applied {
 export async function applyStanding(env: Env, s: UniAuthStanding | UniAuthStandingResult, source: 'event' | 'rpc'): Promise<Applied> {
   const userId = s.userId;
   const [rowRes, stateRes] = await env.DB.batch([
-    env.DB.prepare('SELECT ua_version, ua_token_version, name, avatar_url, email FROM users WHERE id = ?1').bind(userId),
+    env.DB.prepare('SELECT ua_version, ua_token_version, ua_locale, name, avatar_url, email FROM users WHERE id = ?1').bind(userId),
     env.DB.prepare("SELECT value FROM ua_state WHERE key = 'terms'"),
   ]);
   const row = (
     rowRes.results as {
       ua_version: number | null;
       ua_token_version: number | null;
+      ua_locale: string | null;
       name: string;
       avatar_url: string | null;
       email: string;
@@ -303,7 +304,10 @@ export async function applyStanding(env: Env, s: UniAuthStanding | UniAuthStandi
   const applied = (results[results.length - 1]?.meta.changes ?? 0) === 1;
 
   const user = 'user' in s ? s.user : undefined;
-  if (applied && user) await mirrorProfile(env, row, user);
+  if (applied && user) {
+    await mirrorProfile(env, row, user);
+    await mirrorLocale(env, userId, row.ua_locale, user.locale);
+  }
   return { exists: true, applied, tokenRaised };
 }
 
@@ -322,6 +326,21 @@ async function mirrorProfile(
       .run();
   } catch (e) {
     console.warn('[standing] profile not mirrored', e instanceof Error ? e.message : 'unknown');
+  }
+}
+
+/**
+ * UniAuth's `users.locale` is the one source of the person's language (docs/08 B4; docs/uniauth-locale.md). `ua_locale` is the value
+ * last seen: only when UniAuth's value differs from it (NULL counts) does it replace `site_language`, so a language chosen in the
+ * app stays until UniAuth's own changes. Best effort. `held` is `ua_locale` as the caller read it.
+ */
+export async function mirrorLocale(env: Env, userId: string, held: string | null, incoming: string | null | undefined): Promise<void> {
+  if (incoming !== 'zh-TW' && incoming !== 'zh-HK' && incoming !== 'en') return;
+  if (held === incoming) return;
+  try {
+    await env.DB.prepare('UPDATE users SET ua_locale = ?2, site_language = ?2 WHERE id = ?1').bind(userId, incoming).run();
+  } catch (e) {
+    console.warn('[standing] locale not mirrored', e instanceof Error ? e.message : 'unknown');
   }
 }
 

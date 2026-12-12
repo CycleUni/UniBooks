@@ -21,6 +21,12 @@ export interface UniAuthUser {
   passkeyRequired: boolean;
 }
 
+/** UniAuth docs/02-rpc-api.md §3.2: the stored locale and the profile version it bumped. Errors: common.errValidation / errNotFound / errForbidden. */
+export interface UniAuthSetLocaleResult {
+  locale: 'zh-TW' | 'zh-HK' | 'en';
+  profileVersion: number;
+}
+
 export interface UniAuthSessionCheck {
   status: 'ok' | 'locked' | 'deleted' | 'not_found';
   tokenVersion: number;
@@ -201,6 +207,8 @@ export interface UniAuthRpc {
   }): Promise<UniAuthResult<{ status: 'changed' }>>;
   exchangeCode(input: Record<string, unknown>): Promise<UniAuthResult<UniAuthExchange>>;
   checkSession(input: { userId: string; tokenVersion?: number }): Promise<UniAuthResult<UniAuthSessionCheck>>;
+  /** The person's language, written back (UniAuth `users.locale` is the one source: docs/08 B4). Best effort at the caller. */
+  setLocale(input: unknown): Promise<UniAuthResult<UniAuthSetLocaleResult>>;
   getProfiles(input: { userIds: string[] }): Promise<UniAuthResult<Record<string, unknown>>>;
   getTerms(): Promise<UniAuthResult<{ documents: { document: string; version: string }[] }>>;
   /** `standing`: the person's standing after accepting (write-through). */

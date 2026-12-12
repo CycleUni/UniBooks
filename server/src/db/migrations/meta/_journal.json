@@ -113,6 +113,13 @@
       "when": 1796951291872,
       "tag": "0015_ua_standing",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797071581635,
+      "tag": "0016_ua_locale",
+      "breakpoints": true
     }
   ]
 }

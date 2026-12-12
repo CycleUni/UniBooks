@@ -3,7 +3,7 @@ import { clearSession, refreshTokenFrom, setSession, withClearedSession } from '
 import { notExpired } from '../lib/requestExpiry';
 import { HTTPException } from 'hono/http-exception';
 import { and, asc, desc, eq, isNull, like, ne, or, sql, type SQL } from 'drizzle-orm';
-import type { AppEnv } from '../env';
+import type { AppEnv, Env } from '../env';
 import { afterResponse, apiError, fieldErrors, pagination, readJson } from '../lib/http';
 import { LIMITS } from '../lib/limits';
 import { activeRegions, getRegion, isVerifiedIn, liveVerification } from '../lib/region';
@@ -1941,13 +1941,34 @@ accountRoutes.delete('/me/push-devices', authMiddleware(), platformRateLimit('pu
 accountRoutes.put('/me/site-language', authMiddleware(), async (c) => {
   const { language } = await readJson(c.req);
   if (typeof language !== 'string' || !EMAIL_LANGUAGES.includes(language)) apiError(400, 'common.errValidation');
-  await createDb(c.env.DB)
+  const userId = c.get('user')!.id;
+  const res = await createDb(c.env.DB)
     .update(users)
     .set({ siteLanguage: language })
-    .where(and(eq(users.id, c.get('user')!.id), ne(users.siteLanguage, language)))
+    .where(and(eq(users.id, userId), ne(users.siteLanguage, language)))
     .run();
+  if (res.meta.changes > 0) await writeLanguageBack(c.env, userId, language);
   return c.body(null, 204);
 });
+
+/**
+ * UniAuth keeps the one language of the account (docs/uniauth-locale.md): an actual change is written back with setLocale. Best
+ * effort: a failure leaves the local choice in force until UniAuth's own value changes. Not on the request path of anything else.
+ */
+async function writeLanguageBack(env: Env, userId: string, language: string): Promise<void> {
+  if (!uniauthEnabled(env) || !env.AUTH) return;
+  if (language !== 'zh-TW' && language !== 'zh-HK' && language !== 'en') return;
+  try {
+    const r = await env.AUTH.setLocale({ userId, locale: language });
+    if (!r.ok) {
+      console.warn('[locale] setLocale refused', r.code);
+      return;
+    }
+    await env.DB.prepare('UPDATE users SET ua_locale = ?2 WHERE id = ?1').bind(userId, r.data.locale).run();
+  } catch (e) {
+    console.warn('[locale] setLocale failed', e instanceof Error ? e.message : 'unknown');
+  }
+}
 
 accountRoutes.put('/me/site-region', authMiddleware(), async (c) => {
   const { region } = await readJson(c.req);
