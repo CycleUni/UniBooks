@@ -61,7 +61,7 @@ Rules:
 - Dormant roles (staff with no passkey yet) give no power, but the account stays usable.
 - Outage: staff powers last at most **6 hours** from the last successful confirmation; after that the person is an ordinary user until UniAuth answers. Everything else stays open.
 - A lock answers 403 `auth.errAccountDisabled` with `restriction` (kind, reason code, public note, end time, appeal URL; a security lock never carries a note); a deleted account answers 401.
-- Per-product bans (`is_banned`, `is_active`) stay local; platform and local denials are a union.
+- Bans live at UniAuth (account_sanctions) and reach this product through the standing mirror (`ua_status`, `ua_restricted_until`); the local `users.is_banned` column is gone (migration 0016). `is_active` stays a local switch-off; platform and local denials are a union.
 - A platform-restricted seller's listings are hidden by one SQL predicate (`services/accounts/restriction.ts`, mirror mode only) in the feed, books, search, subscriptions counts, waitlist/reminder jobs, mail, push and chat reachability. Unlock or expiry brings them back with no write; the listing feed's 300 s edge cache delays that by up to five minutes. Not filtered: sitemap, course counts, drives and organizations, order reminders, creating an order against a restricted seller.
 - `UA_STANDING_SAMPLE` (default 0.01) is the share of legacy-mode requests compared with the mirror (`[standing] mismatch` in the logs). Turn the flag to `mirror` only after the mismatch log is quiet.
 

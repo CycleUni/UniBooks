@@ -146,7 +146,6 @@ export const users = sqliteTable('users', {
   // 1 = password and Google sign-ins also need a passkey before a session starts.
   passkey2fa: integer('passkey_2fa').notNull().default(0),
   isActive: integer('is_active').notNull().default(1),
-  isBanned: integer('is_banned').notNull().default(0),
   banReason: text('ban_reason'),
   lastLoginAt: text('last_login_at'),
   lastSeenBoughtOrdersAt: text('last_seen_bought_orders_at'),

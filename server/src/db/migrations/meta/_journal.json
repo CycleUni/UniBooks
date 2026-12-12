@@ -113,6 +113,13 @@
       "when": 1796951291872,
       "tag": "0015_ua_standing",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797070724228,
+      "tag": "0016_drop_users_is_banned",
+      "breakpoints": true
     }
   ]
 }
