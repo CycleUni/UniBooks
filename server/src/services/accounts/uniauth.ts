@@ -102,7 +102,6 @@ async function mirrorRow(env: Env, au: UniAuthUser): Promise<User> {
         avatarUrl: au.avatarUrl ?? '',
         role: 'user',
         isActive: 1,
-        isBanned: 0,
         createdAt: now,
         updatedAt: now,
       })

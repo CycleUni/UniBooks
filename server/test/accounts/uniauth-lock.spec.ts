@@ -9,7 +9,7 @@ import { createUser, login, seedReference } from './helpers';
 
 /**
  * UniAuth's lock/deletion reaches UniBooks through checkSession as well as through events (docs/08 §C): access tokens,
- * refresh and the terms gate all read one cached answer; a local is_active/is_banned still denies on its own.
+ * refresh and the terms gate all read one cached answer; a local is_active still denies on its own.
  */
 type Check =
   { ok: true; data: { status: string; tokenVersion: number; consentsOutdated: boolean } } | { ok: false; code: string; status: number };
@@ -147,18 +147,13 @@ describe('UniAuth lock awareness', () => {
     expect((await w.request('/auth/me', access)).status).toBe(200);
   });
 
-  it('a local switch-off or ban still denies while UniAuth says ok (UniAuth never carries product-level denial)', async () => {
+  it('a local switch-off still denies while UniAuth says ok (UniAuth never carries product-level denial)', async () => {
     const w = world(vi.fn().mockResolvedValue(answer('ok')));
-    for (const [email, column] of [
-      ['off@example.com', 'is_active'],
-      ['banned@example.com', 'is_banned'],
-    ] as const) {
+    for (const email of ['off@example.com']) {
       await createUser(email);
       const { access, refresh } = await login(email);
       expect((await w.request('/auth/me/notifications', access)).status).toBe(200);
-      await env.DB.prepare(`UPDATE users SET ${column} = ? WHERE email = ?`)
-        .bind(column === 'is_active' ? 0 : 1, email)
-        .run();
+      await env.DB.prepare('UPDATE users SET is_active = 0 WHERE email = ?').bind(email).run();
       expect((await w.request('/auth/me/notifications', access)).status).toBe(401);
       expect((await w.refresh(refresh)).status).toBe(403);
     }

@@ -225,7 +225,6 @@ export async function purgePendingRegistrations(env: Env): Promise<number> {
   const cutoff = new Date(Date.now() - PENDING_REGISTRATION_TTL_MS).toISOString();
   const pending = and(
     eq(users.isActive, 0),
-    eq(users.isBanned, 0),
     isNull(users.deletedAt),
     isNull(users.lastLoginAt),
     isNull(users.googleId),
@@ -242,7 +241,7 @@ export async function purgePendingRegistrations(env: Env): Promise<number> {
 
 /**
  * A row created by /register/ whose owner never followed the link: inactive,
- * never signed in, no Google link, not banned or deleted, and no password
+ * never signed in, no Google link, not deleted, and no password
  * (a pending registration keeps its password on the mailed link, not the row).
  * Such a row proves nothing about who owns the address, so it must not block
  * (or be claimable against) the real owner. Decided from the row alone: the
@@ -253,14 +252,13 @@ export async function isPendingRegistration(
   _env: Env,
   user: {
     isActive: number;
-    isBanned: number;
     deletedAt: string | null;
     lastLoginAt: string | null;
     googleId: string | null;
     passwordHash: string | null;
   },
 ): Promise<boolean> {
-  return !user.isActive && !user.isBanned && !user.deletedAt && !user.lastLoginAt && !user.googleId && !user.passwordHash;
+  return !user.isActive && !user.deletedAt && !user.lastLoginAt && !user.googleId && !user.passwordHash;
 }
 
 /** Void every outstanding registration link of a user. */

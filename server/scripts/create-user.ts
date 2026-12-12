@@ -102,8 +102,8 @@ const hash = await hashPassword(password);
 const now = new Date().toISOString();
 const name = [args.first, args.last].filter(Boolean).join(' ');
 const role = args.role ?? 'user';
-const statement = `INSERT INTO users (id, email, name, first_name, last_name, password_hash, role, is_active, is_banned, created_at, updated_at)
-VALUES (${sql(randomUUID())}, ${sql(args.email)}, ${sql(name)}, ${sql(args.first)}, ${sql(args.last)}, ${sql(hash)}, ${sql(role)}, 1, 0, ${sql(now)}, ${sql(now)})
+const statement = `INSERT INTO users (id, email, name, first_name, last_name, password_hash, role, is_active, created_at, updated_at)
+VALUES (${sql(randomUUID())}, ${sql(args.email)}, ${sql(name)}, ${sql(args.first)}, ${sql(args.last)}, ${sql(hash)}, ${sql(role)}, 1, ${sql(now)}, ${sql(now)})
 ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash, is_active = 1, deleted_at = NULL,${args.role ? ' role = excluded.role,' : ''} updated_at = excluded.updated_at;`;
 
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), '..');

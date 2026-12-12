@@ -80,9 +80,9 @@ describe('AUTH_BACKEND=uniauth', () => {
     expect(await res.json()).toEqual({ error: { code: 'auth.errInvalidCredentials' } });
   });
 
-  it('a ban kept in UniBooks still blocks a sign-in UniAuth accepted', async () => {
+  it('an account switched off in UniBooks still blocks a sign-in UniAuth accepted', async () => {
     const id = await createUser('banned@example.com');
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     const f = fake({ ok: true, data: { user: au({ id, email: 'banned@example.com' }) } });
     expect((await post('/api/v1/auth/login', { ...creds, email: 'banned@example.com' }, f.env)).status).toBe(403);
   });
@@ -411,9 +411,9 @@ describe('AUTH_BACKEND=uniauth', () => {
       expect(res.headers.getSetCookie().some((c) => c.startsWith('__Host-ub_at='))).toBe(true);
     });
 
-    it('login verify: a ban kept in UniBooks blocks it, a refusal from UniAuth passes through, a missing challenge is a 400', async () => {
+    it('login verify: an account switched off in UniBooks blocks it, a refusal from UniAuth passes through, a missing challenge is a 400', async () => {
       const id = await createUser('pkban@example.com');
-      await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+      await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
       const banned = fake({ ok: true, data: { user: au({ id, email: 'pkban@example.com' }) } });
       const body = { challenge_id: 'ch', response: { id: 'cred' } };
       expect((await post('/api/v1/auth/passkeys/login/verify', body, banned.env, origin)).status).toBe(403);

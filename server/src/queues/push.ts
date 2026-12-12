@@ -262,7 +262,7 @@ const ORDER_STATUS_EVENT: Record<string, string> = {
  */
 export async function renderPush(msg: PushMessage, env: Env): Promise<RenderedPush | null> {
   const frontend = siteOrigin(env);
-  const reachable = (p: Person | null): p is Person => !!p && p.isActive && !p.deleted && !p.isBanned && !p.restricted && p.notifyPush;
+  const reachable = (p: Person | null): p is Person => !!p && p.isActive && !p.deleted && !p.restricted && p.notifyPush;
 
   switch (msg.type) {
     case 'chat_message': {

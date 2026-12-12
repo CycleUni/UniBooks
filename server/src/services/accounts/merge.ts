@@ -30,6 +30,7 @@
 import type { Env } from '../../env';
 import { nowIso } from '../../lib/time';
 import { revokeAllTokensForUser } from './tokens';
+import { restrictedNow } from './restriction';
 
 export type MergeResult = { ok: true } | { ok: false; reason: string };
 
@@ -38,7 +39,8 @@ interface Row {
   email: string;
   role: string;
   is_active: number;
-  is_banned: number;
+  ua_status: string | null;
+  ua_restricted_until: number | null;
   deleted_at: string | null;
 }
 
@@ -49,13 +51,16 @@ export async function mergeAccounts(env: Env, from: string, to: string): Promise
   if (from === to) return { ok: true };
   const db = env.DB;
   const getRow = (id: string) =>
-    db.prepare('SELECT id, email, role, is_active, is_banned, deleted_at FROM users WHERE id = ?').bind(id).first<Row>();
+    db
+      .prepare('SELECT id, email, role, is_active, ua_status, ua_restricted_until, deleted_at FROM users WHERE id = ?')
+      .bind(id)
+      .first<Row>();
   const src = await getRow(from);
   // Gone, deleted or already retired by an earlier delivery: nothing left to move.
   if (!src || src.deleted_at || (!src.is_active && src.email.startsWith('merged+'))) return { ok: true };
   const dst = await getRow(to);
   if (dst && (dst.deleted_at || !dst.is_active)) return { ok: false, reason: 'unibooks target account is closed' };
-  if (dst && src.is_banned && !dst.is_banned) return { ok: false, reason: 'unibooks source account is banned' };
+  if (dst && restrictedNow(src) && !restrictedNow(dst)) return { ok: false, reason: 'unibooks source account is restricted' };
   if (dst && (RANK[src.role] ?? 0) > (RANK[dst.role] ?? 0)) return { ok: false, reason: 'unibooks source account has a higher role' };
 
   const hit = async (sql: string) => (await db.prepare(sql).bind(from, to).first()) !== null;
@@ -97,9 +102,9 @@ export async function mergeAccounts(env: Env, from: string, to: string): Promise
     stmts.push(
       db
         .prepare(
-          `INSERT INTO users (id, email, name, first_name, last_name, avatar_url, show_avatar, role, is_active, is_banned, ban_reason,
+          `INSERT INTO users (id, email, name, first_name, last_name, avatar_url, show_avatar, role, is_active, ban_reason,
              notify_new_message_email, notify_push, email_language, site_language, site_region, created_at, updated_at)
-           SELECT ?2, ?3, name, first_name, last_name, avatar_url, show_avatar, role, 1, is_banned, ban_reason,
+           SELECT ?2, ?3, name, first_name, last_name, avatar_url, show_avatar, role, 1, ban_reason,
              notify_new_message_email, notify_push, email_language, site_language, site_region, created_at, ?4
            FROM users WHERE id = ?1`,
         )

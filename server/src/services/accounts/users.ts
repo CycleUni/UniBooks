@@ -56,9 +56,9 @@ export function publicAvatarUrl(user: { avatarUrl?: string | null; showAvatar?: 
 
 export const isStaffRole = (role: string) => role === 'staff' || role === 'admin';
 
-/** Switched off, banned or deleted: no sign-in of any kind gets past this. */
-export function accountDisabled(user: { isActive: number; isBanned: number; deletedAt: string | null }): boolean {
-  return !user.isActive || !!user.isBanned || !!user.deletedAt;
+/** Switched off or deleted: no sign-in of any kind gets past this. */
+export function accountDisabled(user: { isActive: number; deletedAt: string | null }): boolean {
+  return !user.isActive || !!user.deletedAt;
 }
 
 export async function touchLastLogin(env: Env, userId: string): Promise<void> {

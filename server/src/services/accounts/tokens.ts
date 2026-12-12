@@ -200,11 +200,9 @@ export async function rotateRefreshToken(env: Env, raw: string): Promise<TokenPa
   }
 
   const db = createDb(env.DB);
-  const [user] = await strict(() =>
-    db.select({ id: users.id, isActive: users.isActive, isBanned: users.isBanned }).from(users).where(eq(users.id, userId)).limit(1),
-  );
+  const [user] = await strict(() => db.select({ id: users.id, isActive: users.isActive }).from(users).where(eq(users.id, userId)).limit(1));
   if (!user) apiError(401, 'auth.errInvalidToken');
-  if (!user.isActive || user.isBanned) {
+  if (!user.isActive) {
     await verifyAndRevokeRefreshToken(env, jti, userId);
     apiError(403, 'auth.errAccountDisabled');
   }

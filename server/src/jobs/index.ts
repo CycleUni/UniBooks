@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, gte, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
-import { activeListingSql, notRestricted } from '../services/accounts/restriction';
+import { activeListingSql, notRestricted, userRestricted } from '../services/accounts/restriction';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { Env } from '../env';
 import {
@@ -156,7 +156,6 @@ export async function runWaitlistNotify(env: Env) {
     notExpired(subscriptions.expiresAt, now),
     // Nobody to mail: left due, they would hold batch slots forever.
     eq(users.isActive, 1),
-    eq(users.isBanned, 0),
     notRestricted(env),
     isNull(users.deletedAt),
     sql`${users.email} <> ''`,
@@ -303,7 +302,6 @@ export async function runCourseWaitNotify(env: Env) {
       and(
         notExpired(courseWants.expiresAt, now),
         eq(users.isActive, 1),
-        eq(users.isBanned, 0),
         notRestricted(env),
         isNull(users.deletedAt),
         sql`${users.email} <> ''`,
@@ -413,12 +411,20 @@ export async function runMeetupReminder(env: Env) {
       .select({
         order: orders,
         timezone: regions.timezone,
-        buyer: { id: buyerU.id, email: buyerU.email, isActive: buyerU.isActive, isBanned: buyerU.isBanned, deletedAt: buyerU.deletedAt },
+        buyer: {
+          id: buyerU.id,
+          email: buyerU.email,
+          isActive: buyerU.isActive,
+          uaStatus: buyerU.uaStatus,
+          uaRestrictedUntil: buyerU.uaRestrictedUntil,
+          deletedAt: buyerU.deletedAt,
+        },
         seller: {
           id: sellerU.id,
           email: sellerU.email,
           isActive: sellerU.isActive,
-          isBanned: sellerU.isBanned,
+          uaStatus: sellerU.uaStatus,
+          uaRestrictedUntil: sellerU.uaRestrictedUntil,
           deletedAt: sellerU.deletedAt,
         },
       })
@@ -448,8 +454,8 @@ export async function runMeetupReminder(env: Env) {
     ];
     for (const { user, field, done } of parties) {
       if (done !== null) continue;
-      // Inactive/banned/deleted accounts or accounts with no email are skipped (and marked).
-      if (!user.isActive || user.isBanned || user.deletedAt !== null || !user.email) {
+      // Inactive/restricted/deleted accounts or accounts with no email are skipped (and marked).
+      if (!user.isActive || userRestricted(env, user) || user.deletedAt !== null || !user.email) {
         updates[field] = now;
         continue;
       }
@@ -593,7 +599,6 @@ export async function runVerificationExpiryReminder(env: Env) {
     or(isNull(regionVerifications.expiryRemindedFor), ne(regionVerifications.expiryRemindedFor, regionVerifications.expiresAt)),
     // Nobody to mail: left due, they would hold batch slots until they lapse.
     eq(users.isActive, 1),
-    eq(users.isBanned, 0),
     notRestricted(env),
     isNull(users.deletedAt),
     sql`${users.email} <> ''`,

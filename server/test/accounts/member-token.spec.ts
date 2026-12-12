@@ -116,7 +116,7 @@ describe('POST /api/v1/auth/member-token/verify', () => {
     expect(await codeOf(await verify(`${id}.${Number(step) - 3}.${sig}`, staff))).toBe('auth.errMemberTokenExpired');
     expect(await codeOf(await verify('not-a-pass', staff))).toBe('auth.errMemberTokenInvalid');
 
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     const banned = await verify(code, staff);
     expect(banned.status).toBe(404);
     expect(await codeOf(banned)).toBe('auth.errMemberNotFound');
@@ -140,11 +140,11 @@ describe('GET /api/v1/auth/members/:id', () => {
     expect(JSON.stringify(body)).not.toContain('lookup-member@');
   });
 
-  it('answers 404 for an unknown id, a malformed id, or a banned member', async () => {
+  it('answers 404 for an unknown id, a malformed id, or a switched-off member', async () => {
     const id = await createUser('lookup-banned@example.com', { active: true });
     await createUser('lookup-staff2@example.com', { active: true, role: 'staff' });
     const staff = (await login('lookup-staff2@example.com')).access;
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(id).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id).run();
     for (const target of [id, crypto.randomUUID(), 'not-an-id']) {
       expect((await call(`/api/v1/auth/members/${target}`, { token: staff })).status).toBe(404);
     }

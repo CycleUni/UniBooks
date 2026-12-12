@@ -20,6 +20,7 @@ import { changedFields, writeAudit } from '../../services/admin/audit';
 import { assertInScope, likeContains, notFound, regionParam, scopeOf, scopeWhere, uuidId } from '../../services/admin/scope';
 import { resolveLanguage } from '../../services/accounts/i18n';
 import { displayName } from '../../services/accounts/users';
+import { userRestricted } from '../../services/accounts/restriction';
 import { nameLanguages, organizationJson, schoolsOf } from '../../services/orgs/organizations';
 
 export const organizationRoutes = new Hono<AppEnv>();
@@ -244,7 +245,7 @@ organizationRoutes.post('/organizations/:id/admins', async (c) => {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!email) fieldErrors({ email: ['common.errValidation'] });
   const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  if (!user || user.deletedAt || !user.isActive || user.isBanned) apiError(404, 'admin.errOrganizationAdminNotFound');
+  if (!user || user.deletedAt || !user.isActive || userRestricted(c.env, user)) apiError(404, 'admin.errOrganizationAdminNotFound');
   await db
     .insert(organizationAdmins)
     .values({ organizationId: org.id, userId: user.id, addedById: c.get('user')!.id, createdAt: new Date().toISOString() })

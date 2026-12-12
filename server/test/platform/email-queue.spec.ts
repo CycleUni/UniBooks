@@ -58,9 +58,7 @@ describe('email queue dedupe keys', () => {
   it('sends a keyed notice once, however many times it is enqueued', async () => {
     const withMailjet = { ...env, MAILJET_API_KEY: 'k', MAILJET_SECRET_KEY: 's' } as typeof env;
     const userId = crypto.randomUUID();
-    await env.DB.prepare(
-      "INSERT INTO users (id, email, role, is_active, is_banned, created_at, updated_at) VALUES (?, ?, 'user', 1, 0, ?, ?)",
-    )
+    await env.DB.prepare("INSERT INTO users (id, email, role, is_active, created_at, updated_at) VALUES (?, ?, 'user', 1, ?, ?)")
       .bind(userId, `${userId.slice(0, 8)}@example.com`, new Date().toISOString(), new Date().toISOString())
       .run();
     const body = {

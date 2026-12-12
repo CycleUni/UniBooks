@@ -36,7 +36,7 @@ describe('verification expiry reminder', () => {
     const later = await verified('later@ntu.edu.tw', inDays(60));
     const lapsed = await verified('gone@ntu.edu.tw', inDays(-1));
     const banned = await verified('banned@ntu.edu.tw', inDays(5));
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(banned).run();
+    await env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(banned).run();
 
     const { sent, jobEnv } = recorder();
     await runVerificationExpiryReminder(jobEnv);

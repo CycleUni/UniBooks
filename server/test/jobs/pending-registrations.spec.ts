@@ -24,8 +24,6 @@ describe('pending registration purge', () => {
     const stale = await pending('stale@example.invalid', ago(PENDING_REGISTRATION_TTL_MS + DAY));
     await issue(env, REGISTER, stale, 86400, { password_hash: 'x' });
     const fresh = await pending('fresh@example.invalid', ago(DAY));
-    const banned = await pending('banned@example.invalid', ago(30 * DAY));
-    await env.DB.prepare('UPDATE users SET is_banned = 1 WHERE id = ?').bind(banned).run();
     const disabled = await pending('disabled@example.invalid', ago(30 * DAY));
     await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
       .bind(ago(40 * DAY), disabled)
@@ -44,7 +42,6 @@ describe('pending registration purge', () => {
     expect(result.pending_accounts_purged).toBeGreaterThanOrEqual(1);
     expect(await exists(stale)).toBe(false);
     expect(await exists(fresh)).toBe(true);
-    expect(await exists(banned)).toBe(true);
     expect(await exists(disabled)).toBe(true);
     expect(await exists(google)).toBe(true);
     expect(await exists(active)).toBe(true);

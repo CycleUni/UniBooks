@@ -95,7 +95,6 @@ interface UserRow {
   first_name: string;
   last_name: string;
   is_active: number;
-  is_banned: number;
   deleted_at: string | null;
   notify_new_message_email: number;
   email_language: string;
@@ -114,7 +113,6 @@ async function loadUser(env: Env, id: string | undefined | null): Promise<UserRo
       first_name: users.firstName,
       last_name: users.lastName,
       is_active: users.isActive,
-      is_banned: users.isBanned,
       deleted_at: users.deletedAt,
       notify_new_message_email: users.notifyNewMessageEmail,
       email_language: users.emailLanguage,
@@ -130,9 +128,9 @@ async function loadUser(env: Env, id: string | undefined | null): Promise<UserRo
   return row ?? null;
 }
 
-/** Active, not banned, not deleted, with an address (the same rule as push: messaging/people.ts). */
+/** Active, not restricted, not deleted, with an address (the same rule as push: messaging/people.ts). */
 function reachable(user: UserRow | null): user is UserRow {
-  return !!user && !!user.is_active && !user.is_banned && !restrictedNow(user) && !user.deleted_at && !!user.email;
+  return !!user && !!user.is_active && !restrictedNow(user) && !user.deleted_at && !!user.email;
 }
 
 async function languageFor(env: Env, user: UserRow, region: string | null | undefined): Promise<string> {

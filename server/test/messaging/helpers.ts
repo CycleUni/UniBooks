@@ -32,7 +32,7 @@ export async function seedRegion(code = 'TW') {
     .onConflictDoNothing();
 }
 
-export async function seedUser(opts: { role?: 'user' | 'staff' | 'admin'; verifiedIn?: string; banned?: boolean } = {}) {
+export async function seedUser(opts: { role?: 'user' | 'staff' | 'admin'; verifiedIn?: string } = {}) {
   const db = createDb(env.DB);
   const id = crypto.randomUUID();
   await db.insert(users).values({
@@ -40,7 +40,6 @@ export async function seedUser(opts: { role?: 'user' | 'staff' | 'admin'; verifi
     email: `${id.slice(0, 8)}@example.com`,
     name: `User ${id.slice(0, 4)}`,
     role: opts.role ?? 'user',
-    isBanned: opts.banned ? 1 : 0,
     createdAt: now(),
     updatedAt: now(),
   });
