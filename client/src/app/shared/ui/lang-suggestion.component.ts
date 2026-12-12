@@ -83,7 +83,7 @@ export class UiLangSuggestion {
 
   accept(lang: Lang) {
     this.settle();
-    this.i18n.setLang(lang);
+    this.i18n.setLang(lang, true);
   }
 
   dismiss() {

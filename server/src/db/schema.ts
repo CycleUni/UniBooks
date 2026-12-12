@@ -168,6 +168,8 @@ export const users = sqliteTable('users', {
   uaStaff: text('ua_staff'),
   uaTerms: text('ua_terms'),
   uaTokenVersion: integer('ua_token_version'),
+  // UniAuth's locale as last mirrored ('zh-TW' | 'zh-HK' | 'en'; NULL = never). `site_language` follows it only when it CHANGES (docs/uniauth-locale.md).
+  uaLocale: text('ua_locale'),
   // Set when the owner deletes the account; the row stays, anonymized.
   deletedAt: text('deleted_at'),
   createdAt: text('created_at').notNull(),
