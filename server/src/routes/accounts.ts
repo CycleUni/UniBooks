@@ -1939,7 +1939,7 @@ accountRoutes.delete('/me/push-devices', authMiddleware(), platformRateLimit('pu
 });
 
 accountRoutes.put('/me/site-language', authMiddleware(), async (c) => {
-  const { language } = await readJson(c.req);
+  const { language, explicit } = await readJson(c.req);
   if (typeof language !== 'string' || !EMAIL_LANGUAGES.includes(language)) apiError(400, 'common.errValidation');
   const userId = c.get('user')!.id;
   const res = await createDb(c.env.DB)
@@ -1947,7 +1947,9 @@ accountRoutes.put('/me/site-language', authMiddleware(), async (c) => {
     .set({ siteLanguage: language })
     .where(and(eq(users.id, userId), ne(users.siteLanguage, language)))
     .run();
-  if (res.meta.changes > 0) await writeLanguageBack(c.env, userId, language);
+  // Only a language the person chose (`explicit: true`, sent by the switcher) goes to UniAuth. A passive report (absent or any other
+  // value, as older clients send) is just the language the site is displaying, e.g. detected from the browser.
+  if (res.meta.changes > 0 && explicit === true) await writeLanguageBack(c.env, userId, language);
   return c.body(null, 204);
 });
 

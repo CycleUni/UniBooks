@@ -217,6 +217,7 @@ describe('AccountService site language reporting', () => {
   let httpMock: HttpTestingController;
   let store: AuthStore;
   let lang: ReturnType<typeof signal<string>>;
+  let explicitLang: ReturnType<typeof signal<string | null>>;
   const reports = () => httpMock.match(req => req.url === '/auth/me/site-language');
 
   /** A signed-in visitor whose profile says they last used `siteLanguage`. */
@@ -229,6 +230,7 @@ describe('AccountService site language reporting', () => {
   beforeEach(() => {
     localStorage.clear();
     lang = signal('zh-HK');
+    explicitLang = signal<string | null>(null);
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
@@ -236,7 +238,7 @@ describe('AccountService site language reporting', () => {
         provideRouter([]),
         RegionLinkService,
         { provide: RegionService, useValue: { region: signal('tw') } },
-        { provide: I18nService, useValue: { lang, t: (k: string) => k } },
+        { provide: I18nService, useValue: { lang, explicitLang, t: (k: string) => k } },
       ],
     });
     httpMock = TestBed.inject(HttpTestingController);
@@ -269,7 +271,7 @@ describe('AccountService site language reporting', () => {
     expect(reports()).toEqual([]);
   });
 
-  it('reports a language switch', () => {
+  it('reports a language the site merely displays as passive: no explicit flag', () => {
     signedIn('zh-HK');
 
     lang.set('en');
@@ -277,6 +279,27 @@ describe('AccountService site language reporting', () => {
 
     const [report] = reports();
     expect(report.request.body).toEqual({ language: 'en' });
+  });
+
+  it('flags a language picked by hand explicit, and clears the mark once it is saved', () => {
+    signedIn('zh-HK');
+
+    explicitLang.set('en');
+    lang.set('en');
+    TestBed.tick();
+
+    const [report] = reports();
+    expect(report.request.body).toEqual({ language: 'en', explicit: true });
+    report.flush(null, { status: 204, statusText: 'No Content' });
+    expect(explicitLang()).toBeNull();
+  });
+
+  it('an explicit mark for another language does not flag a different displayed one', () => {
+    signedIn('zh-HK');
+    explicitLang.set('zh-TW');
+    lang.set('en');
+    TestBed.tick();
+    expect(reports()[0].request.body).toEqual({ language: 'en' });
   });
 
   it('does not repeat a report that is already on its way', () => {
@@ -309,6 +332,7 @@ describe('AccountService saved region and language', () => {
   let store: AuthStore;
   let router: Router;
   let lang: ReturnType<typeof signal<string>>;
+  let explicitLang: ReturnType<typeof signal<string | null>>;
   let region: ReturnType<typeof signal<string>>;
   let setLang: ReturnType<typeof vi.fn>;
   let setRegion: ReturnType<typeof vi.fn>;
@@ -326,6 +350,7 @@ describe('AccountService saved region and language', () => {
   beforeEach(() => {
     localStorage.clear();
     lang = signal('zh-TW');
+    explicitLang = signal<string | null>(null);
     region = signal('tw');
     setLang = vi.fn(async (l: string) => lang.set(l));
     setRegion = vi.fn((r: string) => region.set(r));
@@ -346,7 +371,7 @@ describe('AccountService saved region and language', () => {
             setRegion,
           },
         },
-        { provide: I18nService, useValue: { lang, t: (k: string) => k, setLang, settleSuggestion: vi.fn() } },
+        { provide: I18nService, useValue: { lang, explicitLang, t: (k: string) => k, setLang, settleSuggestion: vi.fn() } },
       ],
     });
     httpMock = TestBed.inject(HttpTestingController);

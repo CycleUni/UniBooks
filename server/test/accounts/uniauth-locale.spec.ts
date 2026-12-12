@@ -47,8 +47,9 @@ async function person(email: string) {
   return id;
 }
 const tokens = new Map<string, string>();
-const setLang = (id: string, e: Parameters<typeof req>[2], language: string) =>
-  req('/api/v1/auth/me/site-language', tokens.get(id)!, e, 'PUT', { language });
+/** `explicit`: what the language switcher sends; without it the call is a passive report of the displayed language. */
+const setLang = (id: string, e: Parameters<typeof req>[2], language: string, explicit = true) =>
+  req('/api/v1/auth/me/site-language', tokens.get(id)!, e, 'PUT', explicit ? { language, explicit: true } : { language });
 
 describe('UniAuth locale -> site_language (the mirror)', () => {
   it('a first sign-in stores UniAuth zh-HK faithfully', async () => {
@@ -119,6 +120,26 @@ describe('site-language change -> UniAuth setLocale (write-back)', () => {
     await env.DB.prepare("UPDATE users SET site_language = 'en' WHERE id = ?").bind(id).run();
     await applyStanding(env, { ...snap(id, { version: 1 }), user: au(id, 'loc-5@example.com', { locale: 'zh-TW' }) }, 'rpc');
     expect((await langs(id))!.site_language).toBe('en');
+  });
+
+  it('a passive report (no flag, as older clients send; or explicit not true) stores the local value but never calls setLocale', async () => {
+    const id = await person('loc-7@example.com');
+    const auth = countingAuth({ setLocale: () => answer({ locale: 'en', profileVersion: 1 }) });
+    const e = mirrorEnv(auth.AUTH);
+    const before = (await langs(id))!.ua_locale;
+    expect((await setLang(id, e, 'en', false)).status).toBe(204);
+    expect(auth.count()).toBe(0);
+    expect(await langs(id)).toEqual({ site_language: 'en', ua_locale: before });
+    for (const explicit of ['true', 1, false, null]) {
+      expect((await req('/api/v1/auth/me/site-language', tokens.get(id)!, e, 'PUT', { language: 'zh-HK', explicit })).status).toBe(204);
+    }
+    expect(auth.count()).toBe(0);
+    expect((await langs(id))!.site_language).toBe('zh-HK');
+    // the same value chosen explicitly afterwards is not a change, so still no call; a different one is
+    expect((await setLang(id, e, 'zh-HK')).status).toBe(204);
+    expect(auth.count()).toBe(0);
+    expect((await setLang(id, e, 'en')).status).toBe(204);
+    expect(auth.count('setLocale')).toBe(1);
   });
 
   it('local mode and invalid input make no call', async () => {

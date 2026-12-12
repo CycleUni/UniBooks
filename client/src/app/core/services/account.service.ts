@@ -207,7 +207,11 @@ export class AccountService {
       const region = this.regionService.region();
       if (!user) return;
       untracked(() => {
-        if (this.authStore.takeSignIn() && this.applySavedPrefs(user)) return;
+        if (this.authStore.takeSignIn()) {
+          // A choice made before signing in is not a choice about this account.
+          this.i18n.explicitLang.set(null);
+          if (this.applySavedPrefs(user)) return;
+        }
         if (this.applyingSavedPrefs) return;
         this.reportLanguage(user, lang);
         this.reportRegion(user, region);
@@ -276,8 +280,14 @@ export class AccountService {
     const reporting = `${user.id}:${lang}`;
     if (this.siteLanguageReported === reporting) return;
     this.siteLanguageReported = reporting;
-    this.http.put('/auth/me/site-language', { language: lang }).subscribe({
-      next: () => this.authStore.updateUser(u => ({ ...u, site_language: lang })),
+    // Only a language picked by hand is flagged explicit: the server writes just those back to UniAuth.
+    const explicit = this.i18n.explicitLang() === lang;
+    const body = explicit ? { language: lang, explicit: true } : { language: lang };
+    this.http.put('/auth/me/site-language', body).subscribe({
+      next: () => {
+        if (explicit) this.i18n.explicitLang.set(null);
+        this.authStore.updateUser(u => ({ ...u, site_language: lang }));
+      },
       // Best effort; the next page load or language change tries again.
       error: () => {
         if (this.siteLanguageReported === reporting) this.siteLanguageReported = null;

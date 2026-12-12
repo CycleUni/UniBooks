@@ -140,8 +140,14 @@ export class I18nService {
     await promise;
   }
 
-  async setLang(lang: Lang) {
+  /** The language the person picked by hand and has not been reported yet; null when the current one is only displayed
+   *  (detected, region default, restored from the account). Only a picked one may be written back to the account. */
+  readonly explicitLang = signal<Lang | null>(null);
+
+  /** `explicit`: the person chose it (language switcher, accepting the suggestion). */
+  async setLang(lang: Lang, explicit = false) {
     await this.loadLang(lang);
+    this.explicitLang.set(explicit ? lang : null);
     this.lang.set(lang);
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(STORAGE_KEY, lang);
