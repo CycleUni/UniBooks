@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { call, createUser, login, seedReference } from '../accounts/helpers';
-import { purgeClosedDriveDonors, DRIVE_DONOR_RETENTION_DAYS } from '../../src/jobs';
+import { purgeClosedDriveClaimNumbers, purgeClosedDriveDonors, DRIVE_DONOR_RETENTION_DAYS } from '../../src/jobs';
 import { deleteUnusedBooks } from '../../src/services/catalog/unused';
 
 let n = 0;
@@ -208,5 +208,28 @@ describe('book drives', () => {
     expect(await purgeClosedDriveDonors(env, later)).toBeGreaterThanOrEqual(1);
     const row = await env.DB.prepare('SELECT donor_student_number, donor_department FROM drive_copies WHERE id = ?').bind(copy.id).first();
     expect(row).toEqual({ donor_student_number: '', donor_department: '' });
+  });
+
+  it('clears the student number on registrations of a drive closed long ago, and keeps the registration', async () => {
+    const { lead, drive } = await setup();
+    const copy = await json(
+      await call(`/api/v1/drives/${drive.id}/copies`, { token: lead.token, body: { book: { title: 'Claimed', source: 'manual' }, condition: 'new' } }),
+    );
+    const now = new Date().toISOString();
+    await env.DB.prepare(
+      `INSERT INTO drive_claims (id, drive_id, book_id, user_id, student_number, status, created_at, updated_at) VALUES ('c1', ?, ?, ?, 'C330009', 'registered', ?, ?)`,
+    )
+      .bind(drive.id, copy.book.id, lead.id, now, now)
+      .run();
+    const later = Date.now() + (DRIVE_DONOR_RETENTION_DAYS + 1) * 24 * 60 * 60 * 1000;
+    expect(await purgeClosedDriveClaimNumbers(env, later)).toBe(0); // the drive is not closed
+    await call(`/api/v1/drives/${drive.id}`, { token: lead.token, method: 'PATCH', body: { status: 'closed' } });
+    expect(await purgeClosedDriveClaimNumbers(env)).toBe(0); // closed just now
+    expect(await purgeClosedDriveClaimNumbers(env, later)).toBe(1);
+    expect(await purgeClosedDriveClaimNumbers(env, later)).toBe(0);
+    expect(await env.DB.prepare("SELECT student_number, status FROM drive_claims WHERE id = 'c1'").first()).toEqual({
+      student_number: '',
+      status: 'registered',
+    });
   });
 });

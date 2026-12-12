@@ -72,6 +72,24 @@ export function invalidateSchoolIds(): void {
 
 // ------------------------------------------------------------------------ the mirror --
 
+/**
+ * `school.pii_cleared`: UniAuth wiped this person's school e-mail and student number on verifications that had been inactive (unbound,
+ * revoked, expired) for 90 days. Make the mirror say the same, in one UPDATE on the (user_id, region_code) index: the address and the
+ * number of every row that is inactive or past its expiry go to NULL; rows and their status stay. A live verification keeps its copy
+ * (UniAuth still holds it). Setting NULL again changes nothing, so a re-delivery, an unknown user or a user without such rows is a no-op.
+ * No RPC. Returns the number of rows changed. Throws on a database failure (the queue retries).
+ */
+export async function clearSchoolPii(env: Env, userId: string): Promise<number> {
+  const res = await env.DB.prepare(
+    `UPDATE region_verifications SET edu_email = NULL, student_number = NULL
+     WHERE user_id = ?1 AND (edu_email IS NOT NULL OR student_number IS NOT NULL)
+       AND (is_active = 0 OR (expires_at IS NOT NULL AND expires_at < ?2))`,
+  )
+    .bind(userId, new Date().toISOString())
+    .run();
+  return res.meta.changes ?? 0;
+}
+
 /** What the mirror is built from. `eduEmail` / `studentNumber` absent (a standing snapshot does not carry them): the columns are kept as they are. */
 export interface SchoolFacts {
   promptedAt: number | null;

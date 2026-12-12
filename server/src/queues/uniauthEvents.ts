@@ -3,7 +3,7 @@ import type { UniAuthEventMessage } from '../lib/uniauth';
 import { deleteAccount, getUser } from '../services/accounts/users';
 import { revokeAllTokensForUser } from '../services/accounts/tokens';
 import { mergeAccounts } from '../services/accounts/merge';
-import { markSchoolFresh, syncSchoolMirror } from '../services/accounts/schoolData';
+import { clearSchoolPii, markSchoolFresh, syncSchoolMirror } from '../services/accounts/schoolData';
 import { uniauthEnabled } from '../services/accounts/uniauth';
 import { mirrorMode } from '../services/accounts/standingMode';
 import { applyCurrentTerms, applyStanding, getAndApply } from '../services/accounts/standing';
@@ -29,6 +29,9 @@ import { dropStanding } from '../services/accounts/uniauthStanding';
  *                     ok:true; when a rule refuses it, ack ok:false with the reason and UniAuth keeps both.
  *   consent.changed : the platform's current terms version (ordered by `publishedAt`): mirrored, so a request can tell the
  *                     person's accepted version is out of date without asking.
+ *   school.pii_cleared : UniAuth's 90-day clearing wiped this person's inactive school PII: the mirror's copies of it (edu_email,
+ *                     student_number of inactive or expired region_verifications rows) are set to NULL in one UPDATE. No snapshot, no
+ *                     RPC, no standing change; idempotent, and a person with nothing to clear (or no row) is simply acked.
  *   school.changed  : not used here yet.
  * Legacy mode only (UA_STANDING unset or "legacy"): `account.locked` also ends the refresh tokens and every event drops the
  * isolate's cached authority and standing answers; `school.*` re-read getSchoolStatus and overwrite the mirror.
@@ -71,6 +74,10 @@ async function apply(event: UniAuthEventMessage, env: Env): Promise<void> {
     case 'consent.changed':
       if (uniauthEnabled(env)) await applyCurrentTerms(env, event);
       return;
+    case 'school.pii_cleared':
+      // A message without a person id (malformed) is acked and ignored, as an unknown type is: a retry cannot fix it.
+      if (typeof event.userId === 'string' && event.userId) await clearSchoolPii(env, event.userId);
+      return;
     case 'account.locked':
     case 'account.unlocked':
     case 'sanction.created':
@@ -88,7 +95,7 @@ async function apply(event: UniAuthEventMessage, env: Env): Promise<void> {
   }
 }
 
-type PersonEvent = Extract<UniAuthEventMessage, { userId: string }>;
+type PersonEvent = Exclude<Extract<UniAuthEventMessage, { userId: string }>, { type: 'school.pii_cleared' }>;
 
 async function applyPerson(event: PersonEvent, env: Env): Promise<void> {
   const userId = event.userId;

@@ -330,6 +330,9 @@ export type UniAuthEvent =
       reason: 'unbound' | 'admin';
     } & WithStanding)
   | ({ type: 'school.declared'; userId: string; regionCode: string; schoolId: string | null } & WithStanding)
+  // UniAuth's 90-day clearing wiped this person's inactive school-verification PII (campus address, student number). Carries no
+  // personal data and no snapshot; the product wipes its own copies (docs/uniauth-school-data.md).
+  | { type: 'school.pii_cleared'; userId: string; clearedAt: number }
   | ({
       type: 'school.student_id_decided';
       userId: string;

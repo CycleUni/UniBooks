@@ -756,6 +756,22 @@ export async function purgeClosedDriveDonors(env: Env, now = Date.now()): Promis
   return res.meta.changes ?? 0;
 }
 
+/**
+ * Clear the student number kept on registrations (drive_claims) of drives closed longer ago than the donor retention. The claim row
+ * stays (it is the record of who registered for what); only the number, a copy of what UniAuth confirmed at registration, goes.
+ */
+export async function purgeClosedDriveClaimNumbers(env: Env, now = Date.now()): Promise<number> {
+  const before = new Date(now - DRIVE_DONOR_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const res = await env.DB.prepare(
+    `UPDATE drive_claims SET student_number = ''
+     WHERE student_number <> ''
+       AND drive_id IN (SELECT id FROM book_drives WHERE status = 'closed' AND closed_at < ?1)`,
+  )
+    .bind(before)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
 export async function runCleanup(env: Env) {
   const [{ total }] = await createDb(env.DB)
     .select({ total: sql<number>`count(*)` })
@@ -771,6 +787,7 @@ export async function runCleanup(env: Env) {
   const requestsExpired = await purgeExpiredRequests(env);
   const membersLapsed = await purgeLapsedMembers(env);
   const donorsCleared = await purgeClosedDriveDonors(env);
+  const claimNumbersCleared = await purgeClosedDriveClaimNumbers(env);
   // Redelivery only happens within the queue's retry window, so a day is plenty.
   // A day covers a redelivery and the next run of every job that enqueues with a dedupe key (6 h at most).
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -792,6 +809,7 @@ export async function runCleanup(env: Env) {
     expired_requests_purged: requestsExpired,
     lapsed_members_purged: membersLapsed,
     drive_donors_cleared: donorsCleared,
+    drive_claim_numbers_cleared: claimNumbersCleared,
     email_sent_purged: sentPurged.meta.changes ?? 0,
     push_sent_purged: pushSentPurged.meta.changes ?? 0,
   };
