@@ -3,7 +3,7 @@
  * UniAuth verifies the credential; UniBooks keeps its row per user (same id: the migration kept every id) for what is
  * UniBooks' own — role, bans, schools, listings — and issues its own session tokens as before.
  *   - The row is found by UniAuth id; else created (role user, active, no password). A row with the same e-mail but
- *     another id cannot be merged here: 409 until the two accounts are merged through UniAuth.
+ *     another id cannot be merged here: 409 auth.errAccountMergePending until the two accounts are merged through UniAuth.
  *   - Bans stay here (accountDisabled on the row); UniAuth's own lock arrives as an error from the RPC.
  */
 import { eq } from 'drizzle-orm';
@@ -33,12 +33,12 @@ export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
         await db.update(users).set({ email, name: au.displayName, updatedAt: nowIso() }).where(eq(users.id, au.id)).run();
       } catch (e) {
         if (!isUniqueViolation(e)) throw e;
-        apiError(409, 'common.errConflict');
+        apiError(409, 'auth.errAccountMergePending');
       }
     }
     return (await getUser(env, au.id)) ?? existing;
   }
-  if (await getUserByEmail(env, email)) apiError(409, 'common.errConflict');
+  if (await getUserByEmail(env, email)) apiError(409, 'auth.errAccountMergePending');
   const now = nowIso();
   try {
     await db
@@ -61,7 +61,7 @@ export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
     if (!isUniqueViolation(e)) throw e; // a concurrent first sign-in created it
   }
   const row = await getUser(env, au.id);
-  if (!row) apiError(409, 'common.errConflict');
+  if (!row) apiError(409, 'auth.errAccountMergePending');
   return row;
 }
 
@@ -84,5 +84,13 @@ export async function uniauthStanding(env: Env, userId: string): Promise<number 
   }
   if (r.data.status === 'locked') apiError(403, 'auth.errAccountDisabled');
   if (r.data.status !== 'ok') apiError(401, 'auth.errTokenRevoked');
+  // A name or e-mail changed in the account centre reaches the mirror here, not only at the next sign-in.
+  if (r.data.user) {
+    try {
+      await mirrorUser(env, r.data.user);
+    } catch (e) {
+      console.error('[uniauth] could not update the mirror at refresh', e);
+    }
+  }
   return r.data.tokenVersion;
 }

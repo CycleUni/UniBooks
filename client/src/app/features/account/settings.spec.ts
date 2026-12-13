@@ -345,13 +345,20 @@ describe('SettingsComponent', () => {
     }
 
     it('sends name, e-mail, password and deletion to the account centre', () => {
-      const page = render({ account_center_url: 'https://account.example.com/' });
+      const page = render({ account_managed: true, account_center_url: 'https://account.example.com/' });
       const link = page.querySelector<HTMLAnchorElement>('a.account-center-link');
       expect(link?.href).toBe('https://account.example.com/');
       expect(link?.target).toBe('_blank');
       expect(page.querySelector('input[type="email"]')).toBeNull();
       expect(page.querySelector('input[type="password"]')).toBeNull();
       expect(page.textContent).not.toContain(en['acct.deleteAccountBtn']);
+    });
+
+    it('managed by UniAuth with no centre configured: the local forms are still hidden', () => {
+      const page = render({ account_managed: true, account_center_url: '' });
+      expect(page.querySelector('a.account-center-link')).toBeNull();
+      expect(page.querySelector('input[type="email"]')).toBeNull();
+      expect(page.textContent).toContain(en['acct.accountCenterDesc']);
     });
 
     it('without one, the local forms stay', () => {

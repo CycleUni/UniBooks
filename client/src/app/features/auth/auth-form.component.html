@@ -14,7 +14,8 @@
       <div class="form-group">
         <label for="login-password">{{ 'auth.passwordLabel' | t }}</label>
         <ui-input inputId="login-password" type="password" name="password" autocomplete="current-password" [ariaDescribedby]="messageId" [placeholder]="'auth.passwordPlaceholder' | t" [(ngModel)]="password" (keyup.enter)="onLogin()" ></ui-input>
-        <a regionLink="/forgot-password" class="forgot-password-link">{{ 'auth.forgotPassword' | t }}</a>
+        <a *ngIf="passwordResetUrl; else localReset" [href]="passwordResetUrl" target="_blank" rel="noopener noreferrer" class="forgot-password-link">{{ 'auth.forgotPassword' | t }}</a>
+        <ng-template #localReset><a regionLink="/forgot-password" class="forgot-password-link">{{ 'auth.forgotPassword' | t }}</a></ng-template>
       </div>
 
       <!-- Turnstile renders here: sign-in always asks for a challenge. -->
@@ -38,10 +39,12 @@
             {{ (rebinding ? 'auth.loggingIn' : 'auth.googleRebindConfirm') | t }}
           </ui-button>
         </ng-container>
+        <a *ngIf="!offer.withPassword && accountCenterUrl" [href]="accountCenterUrl" target="_blank" rel="noopener noreferrer">{{ 'acct.accountCenterOpen' | t }}</a>
       </div>
 
       <div class="auth-toggle">
-        {{ 'auth.noAccount' | t }}<a regionLink="/register" [queryParams]="linkQueryParams">{{ 'auth.clickToRegister' | t }}</a>
+        {{ 'auth.noAccount' | t }}<a *ngIf="registerUrl; else localRegister" [href]="registerUrl" target="_blank" rel="noopener noreferrer">{{ 'auth.clickToRegister' | t }}</a>
+        <ng-template #localRegister><a regionLink="/register" [queryParams]="linkQueryParams">{{ 'auth.clickToRegister' | t }}</a></ng-template>
       </div>
 
       <div class="auth-note">

@@ -281,6 +281,7 @@ export const zhTW: Record<string, string> = {
   'auth.errPasskeyRegistration': '無法註冊通行密鑰，請再試一次。',
   'auth.errReauthRequired': '為了保護你的帳號，進行這項變更前請重新登入。',
   'auth.errManagedByAccountCenter': '這項設定在 CycleUni 帳號中心管理。',
+  'auth.errAccountMergePending': '另一個 UniBooks 帳號已經在用這個電子郵件，請聯絡客服把兩個帳號合併。',
   'auth.errEmailUnverified': 'Google 尚未驗證這個帳號的信箱，無法用它登入。',
   'auth.errIdTokenInvalid': '無法確認這次 Google 登入，請再試一次。',
   'auth.errIdentityTaken': '這個 Google 帳號已經綁定其他 CycleUni 帳號。',

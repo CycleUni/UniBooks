@@ -1010,9 +1010,10 @@ async function finishUniauthSignIn(c: C, exchange: UniAuthExchange, withRegion =
   const user = await mirrorUser(c.env, exchange.user);
   const consentsRequired = exchange.consentsRequired ?? [];
   if (accountDisabled(user)) apiError(403, 'auth.errAccountDisabled');
-  const second = await beginSecondFactor(c, user);
+  // The account's token version rides in the refresh token (through the passkey second step too); a newer one at
+  // UniAuth ends the session (/refresh).
+  const second = await beginSecondFactor(c, user, exchange.user.tokenVersion);
   if (second) return second;
-  // The account's token version rides in the refresh token; a newer one at UniAuth ends the session (/refresh).
   setSession(c, await issueTokens(c.env, user.id, exchange.user.tokenVersion));
   await touchLastLogin(c.env, user.id);
   // Terms the person has not accepted at UniAuth: the app shows them (GET/POST /auth/terms) before going on.
@@ -1213,9 +1214,19 @@ accountRoutes.get('/config', (c) => {
   };
   const fcmConfigured = !!env.FIREBASE_SERVICE_ACCOUNT_JSON && !!env.FIREBASE_PROJECT_ID;
   const complete = fcmConfigured && web.api_key && web.app_id && web.messaging_sender_id && web.vapid_key;
-  // With UniAuth, the CycleUni account centre: where the app sends people to register, reset a password or change their name.
-  const accountCenter = uniauthEnabled(c.env) ? (c.env.ACCOUNT_CENTER_URL?.trim() ?? '') : '';
-  return c.json({ google_client_id: c.env.GOOGLE_CLIENT_ID ?? '', fcm: complete ? web : null, account_center_url: accountCenter });
+  // With UniAuth the account itself (registration, password, name, e-mail, deletion) is the CycleUni account's: the app
+  // hides those forms and sends people to the account centre and its pages.
+  const managed = uniauthEnabled(c.env);
+  const center = managed ? (c.env.ACCOUNT_CENTER_URL?.trim() ?? '') : '';
+  const base = center.replace(/\/+$/, '');
+  return c.json({
+    google_client_id: c.env.GOOGLE_CLIENT_ID ?? '',
+    fcm: complete ? web : null,
+    account_managed: managed,
+    account_center_url: center,
+    register_url: base && `${base}/register`,
+    password_reset_url: base && `${base}/forgot-password`,
+  });
 });
 
 accountRoutes.post('/logout', optionalAuthMiddleware(), async (c) => {

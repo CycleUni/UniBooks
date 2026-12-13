@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { PLATFORM_ID, signal } from '@angular/core';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { GoogleAuthService } from './google-auth.service';
 import { AuthStore } from '../auth.store';
 import { I18nService } from '../i18n.service';
@@ -91,6 +91,20 @@ describe('GoogleAuthService sign-in state', () => {
       signIn();
       reply.error(mismatch({ rebindToken: 'rt-2', email: 'b***@example.com', methods: ['google'] }));
       expect(service.rebind()).toEqual({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+    });
+
+    it('an expired relink drops the offer; so does signing in another way', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-3', email: 'c***@example.com', methods: ['password'] }));
+      const store = TestBed.inject(AuthStore) as any;
+      store.rebindGoogle.mockReturnValue(throwError(() => ({ status: 400, error: { error: { code: 'auth.errRebindTokenInvalid' } } })));
+      service.confirmRebind('pw').subscribe({ error: () => {} });
+      expect(service.rebind()).toBeNull();
+
+      service.rebind.set({ token: 'rt-4', email: 'd***@example.com', withPassword: true });
+      isAuthenticated.set(true);
+      TestBed.tick();
+      expect(service.rebind()).toBeNull();
     });
 
     it('other failures leave no relink offer', () => {

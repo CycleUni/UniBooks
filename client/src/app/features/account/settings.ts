@@ -61,6 +61,8 @@ export class SettingsComponent implements OnInit {
   profileLoadFailed = false;
   /** With UniAuth: the CycleUni account centre, where the name, sign-in e-mail, password and deletion are managed. */
   accountCenterUrl = '';
+  /** UniAuth: the name, sign-in e-mail, password and deletion live in the CycleUni account. */
+  accountManaged = false;
   settingsIsError = false;
   isGoogleLinked = false;
   avatarUrl = '';
@@ -180,6 +182,7 @@ export class SettingsComponent implements OnInit {
     this.authStore.getAuthConfig().subscribe({
       next: (config) => {
         this.accountCenterUrl = typeof config?.account_center_url === 'string' ? config.account_center_url : '';
+        this.accountManaged = config?.account_managed === true || !!this.accountCenterUrl;
         this.cdr.markForCheck();
       },
       error: () => {},

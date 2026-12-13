@@ -85,6 +85,8 @@ export class GoogleAuthService {
       // must not drop the state mid sign-in.
       if (this.wasAuthenticated && !isAuth) this.signingIn.set(false);
       this.wasAuthenticated = isAuth;
+      // Signed in some other way: an offer to relink is no longer for anyone.
+      if (isAuth) this.rebind.set(null);
       
       if (isAuth && isPlatformBrowser(this.platformId)) {
         // User just logged in (via Google or password) — mark session
@@ -545,7 +547,15 @@ export class GoogleAuthService {
   confirmRebind(password: string): Observable<any> {
     const offer = this.rebind();
     if (!offer) return EMPTY;
-    return this.authStore.rebindGoogle(offer.token, password).pipe(tap(() => this.rebind.set(null)));
+    return this.authStore.rebindGoogle(offer.token, password).pipe(
+      tap({
+        next: () => this.rebind.set(null),
+        // The offer expired or was used: picking Google again makes a fresh one.
+        error: (err) => {
+          if (err?.error?.error?.code === 'auth.errRebindTokenInvalid') this.rebind.set(null);
+        },
+      }),
+    );
   }
 }
 

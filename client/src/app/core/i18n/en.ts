@@ -285,6 +285,7 @@ export const en: Record<string, string> = {
   'auth.errPasskeyRegistration': 'Could not register passkey. Please try again.',
   'auth.errReauthRequired': 'For your security, sign in again before making this change.',
   'auth.errManagedByAccountCenter': 'This is managed in your CycleUni account center.',
+  'auth.errAccountMergePending': 'Another UniBooks account already uses this e-mail. Please contact support so the two can be merged.',
   'auth.errEmailUnverified': 'Google has not verified this account\'s email, so it cannot be used to sign in.',
   'auth.errIdTokenInvalid': 'This Google sign-in could not be verified. Please try again.',
   'auth.errIdentityTaken': 'That Google account is already linked to another CycleUni account.',

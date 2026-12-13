@@ -33,12 +33,12 @@
     </div>
 
     <!-- With UniAuth the name, sign-in e-mail, password and deletion belong to the CycleUni account. -->
-    <div class="form-group account-center" *ngIf="accountCenterUrl" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
+    <div class="form-group account-center" *ngIf="accountManaged" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
       <p class="text-muted">{{ 'acct.accountCenterDesc' | t }}</p>
-      <a class="account-center-link" [href]="accountCenterUrl" target="_blank" rel="noopener noreferrer">{{ 'acct.accountCenterOpen' | t }}</a>
+      <a class="account-center-link" *ngIf="accountCenterUrl" [href]="accountCenterUrl" target="_blank" rel="noopener noreferrer">{{ 'acct.accountCenterOpen' | t }}</a>
     </div>
 
-    <div class="form-group" *ngIf="!accountCenterUrl" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
+    <div class="form-group" *ngIf="!accountManaged" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
       <div class="mb-4">
         <label>{{ 'acct.loginEmailLabel' | t }}</label>
         <ui-input type="email" autocomplete="email" [(ngModel)]="email" [disabled]="isGoogleLinked"></ui-input>
@@ -97,11 +97,11 @@
       </label>
     </div>
 
-    <div class="form-group" *ngIf="!accountCenterUrl && !hasPassword" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
+    <div class="form-group" *ngIf="!accountManaged && !hasPassword" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
       <p class="text-muted">{{ 'acct.passwordlessDesc' | t }}</p>
     </div>
 
-    <div class="form-group" *ngIf="!accountCenterUrl && hasPassword" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
+    <div class="form-group" *ngIf="!accountManaged && hasPassword" style="max-width: 400px; margin-top: 32px; border-top: 1px solid var(--line); padding-top: 32px;">
       <div class="mb-4">
         <label>{{ 'acct.currentPassword' | t }}</label>
         <ui-input type="password" [(ngModel)]="oldPassword"></ui-input>
@@ -269,7 +269,7 @@
     </ui-button>
   </div>
 
-  <div class="form-group danger-zone" *ngIf="!accountCenterUrl && (isGoogleLinked || passkeys.length > 0) && hasPassword">
+  <div class="form-group danger-zone" *ngIf="!accountManaged && (isGoogleLinked || passkeys.length > 0) && hasPassword">
       <h3>{{ 'acct.removePasswordBtn' | t }}</h3>
       <p>{{ removePasswordConfirmKey | t }}</p>
       
@@ -287,7 +287,7 @@
     </div>
 
     <!-- Delete Account Section -->
-    <div class="form-group danger-zone" *ngIf="!accountCenterUrl">
+    <div class="form-group danger-zone" *ngIf="!accountManaged">
       <h3>{{ 'acct.deleteAccountBtn' | t }}</h3>
       <p>{{ 'acct.deleteAccountConfirm' | t }}</p>
       <ui-button variant="white" (onClick)="onDeleteAccount()" [disabled]="isLoading">

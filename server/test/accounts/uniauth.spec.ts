@@ -3,6 +3,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import type { UniAuthRpc, UniAuthUser } from '../../src/lib/uniauth';
+import { webauthnVerifier } from '../../src/services/accounts/passkeys';
 import { createUser, seedReference, sessionOf } from './helpers';
 
 const au = (over: Partial<UniAuthUser> = {}): UniAuthUser => ({
@@ -78,7 +79,9 @@ describe('AUTH_BACKEND=uniauth', () => {
   it('an account with the same e-mail but another id is a conflict, not a merge', async () => {
     await createUser('twin@example.com');
     const f = fake({ ok: true, data: { user: au({ id: 'ua-twin', email: 'twin@example.com' }) } });
-    expect((await post('/api/v1/auth/login', { ...creds, email: 'twin@example.com' }, f.env)).status).toBe(409);
+    const res = await post('/api/v1/auth/login', { ...creds, email: 'twin@example.com' }, f.env);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: { code: 'auth.errAccountMergePending' } });
   });
 
   it('Google: forwards the credential and signs in', async () => {
@@ -238,11 +241,16 @@ describe('AUTH_BACKEND=uniauth: the account itself lives in the account centre',
 
   it('GET /auth/config names the account centre only with UniAuth', async () => {
     const shared = await (await send('/api/v1/auth/config', {}, signedInEnv(au()))).json();
-    expect(shared).toMatchObject({ account_center_url: 'https://account.example.com/' });
+    expect(shared).toMatchObject({
+      account_managed: true,
+      account_center_url: 'https://account.example.com/',
+      register_url: 'https://account.example.com/register',
+      password_reset_url: 'https://account.example.com/forgot-password',
+    });
     const local = await (
       await send('/api/v1/auth/config', {}, { ...env, AUTH_BACKEND: 'local', ACCOUNT_CENTER_URL: 'https://account.example.com/' })
     ).json();
-    expect(local).toMatchObject({ account_center_url: '' });
+    expect(local).toMatchObject({ account_managed: false, account_center_url: '', register_url: '', password_reset_url: '' });
   });
 });
 
@@ -294,6 +302,107 @@ describe('AUTH_BACKEND=uniauth: a refresh asks UniAuth whether the session still
     const res = await refresh(gone, s.refresh);
     expect(res.status).toBe(http);
     expect(await res.json()).toEqual({ error: { code } });
+  });
+
+  it('the token version rides through rotations: a bump after one refresh still ends the chain', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-5', email: 'rf5@example.com', tokenVersion: 2 }));
+    const s = await signIn(e, 'rf5@example.com');
+    const once = await refresh(e, s.refresh);
+    expect(once.status).toBe(200);
+    const bumped = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi.fn().mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: 3, consentsOutdated: false } }),
+      } as unknown as UniAuthRpc,
+    };
+    expect((await refresh(bumped, sessionOf(once).refresh)).status).toBe(401);
+  });
+
+  it('a standing account brings its new name and e-mail from the account centre', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-6', email: 'rf6@example.com', displayName: 'Old Name' }));
+    const s = await signIn(e, 'rf6@example.com');
+    const renamed = au({ id: 'ua-rf-6', email: 'rf6-new@example.com', displayName: 'New Name' });
+    const later = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi
+          .fn()
+          .mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: 0, consentsOutdated: false, user: renamed } }),
+      } as unknown as UniAuthRpc,
+    };
+    expect((await refresh(later, s.refresh)).status).toBe(200);
+    const row = await env.DB.prepare("SELECT name, email FROM users WHERE id = 'ua-rf-6'").first();
+    expect(row).toEqual({ name: 'New Name', email: 'rf6-new@example.com' });
+  });
+
+  it('a mirror that cannot be updated does not block the refresh', async () => {
+    await seedReference();
+    await createUser('taken-rf7@example.com');
+    const e = signedInEnv(au({ id: 'ua-rf-7', email: 'rf7@example.com' }));
+    const s = await signIn(e, 'rf7@example.com');
+    const clash = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi.fn().mockResolvedValue({
+          ok: true,
+          data: { status: 'ok', tokenVersion: 0, consentsOutdated: false, user: au({ id: 'ua-rf-7', email: 'taken-rf7@example.com' }) },
+        }),
+      } as unknown as UniAuthRpc,
+    };
+    expect((await refresh(clash, s.refresh)).status).toBe(200);
+  });
+
+  it("a sign-in finished with UniBooks' passkey second step is checked like any other", async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-8', email: 'rf8@example.com', tokenVersion: 5 }));
+    await signIn(e, 'rf8@example.com');
+    await env.DB.prepare("UPDATE users SET passkey_2fa = 1 WHERE id = 'ua-rf-8'").run();
+    await env.DB.prepare(
+      `INSERT INTO passkeys (id, user_id, public_key, counter, device_type, backed_up, name, created_at)
+       VALUES ('cred-rf8', 'ua-rf-8', 'pubkey', 0, 'singleDevice', 0, 'Key', datetime('now'))`,
+    ).run();
+    const pending = (await (await post('/api/v1/auth/login', { ...creds, email: 'rf8@example.com' }, e)).json()) as {
+      challenge_id: string;
+    };
+    const original = webauthnVerifier.verifyAuthenticationResponse;
+    webauthnVerifier.verifyAuthenticationResponse = async () =>
+      ({
+        verified: true,
+        authenticationInfo: { newCounter: 1, credentialDeviceType: 'singleDevice', credentialBackedUp: false },
+      }) as Awaited<ReturnType<typeof original>>;
+    try {
+      const done = await post('/api/v1/auth/passkeys/2fa/verify', { challenge_id: pending.challenge_id, response: { id: 'cred-rf8' } }, e);
+      expect(done.status).toBe(200);
+      const bumped = {
+        ...e,
+        AUTH: {
+          ...e.AUTH,
+          checkSession: vi.fn().mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: 6, consentsOutdated: false } }),
+        } as unknown as UniAuthRpc,
+      };
+      expect((await refresh(bumped, sessionOf(done).refresh)).status).toBe(401);
+    } finally {
+      webauthnVerifier.verifyAuthenticationResponse = original;
+    }
+  });
+
+  it('UniAuth refusing the call: the refresh still goes through', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-9', email: 'rf9@example.com' }));
+    const s = await signIn(e, 'rf9@example.com');
+    const refusing = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi.fn().mockResolvedValue({ ok: false, code: 'common.errInternal', status: 500 }),
+      } as unknown as UniAuthRpc,
+    };
+    expect((await refresh(refusing, s.refresh)).status).toBe(200);
   });
 
   it('UniAuth unreachable: the refresh still goes through', async () => {

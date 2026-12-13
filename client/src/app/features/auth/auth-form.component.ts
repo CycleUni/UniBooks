@@ -182,6 +182,11 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
   rebindPassword = '';
   rebinding = false;
 
+  /** UniAuth: registering and resetting a password happen on the CycleUni account centre ('' = in this app). */
+  accountCenterUrl = '';
+  registerUrl = '';
+  passwordResetUrl = '';
+
   /** Relink the Google account just picked, proving the CycleUni account with its password; signs in on success. */
   onRebind() {
     if (this.rebinding || !this.rebindPassword) return;
@@ -306,6 +311,16 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
   // so a handoff left in history.state would be read on the register page too.
   ngOnInit() {
     this.applyRegisterHandoff();
+    this.auth.getAuthConfig().subscribe({
+      next: (config) => {
+        const url = (v: unknown) => (typeof v === 'string' && /^https:\/\//.test(v) ? v : '');
+        this.accountCenterUrl = url(config?.account_center_url);
+        this.registerUrl = url(config?.register_url);
+        this.passwordResetUrl = url(config?.password_reset_url);
+        this.cdr.markForCheck();
+      },
+      error: () => {},
+    });
     if (this.mode === 'login') {
       void this.initConditionalPasskey();
     }

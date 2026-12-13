@@ -54,6 +54,7 @@ describe('AuthFormComponent', () => {
       supportsPasskeys: vi.fn().mockReturnValue(false),
       passkeyLogin: vi.fn().mockReturnValue(of({})),
       cancelPasskey: vi.fn(),
+      getAuthConfig: vi.fn().mockReturnValue(of({})),
     };
     mockTurnstile = { siteKey: '', render: vi.fn().mockResolvedValue('w1'), reset: vi.fn(), remove: vi.fn() };
     mockGoogle = {
@@ -161,6 +162,38 @@ describe('AuthFormComponent', () => {
     it('nothing to relink: nothing shown', () => {
       build('login');
       expect(q('.google-rebind')).toBeNull();
+    });
+
+    it('an account without a password gets the account centre link', () => {
+      mockAuth.getAuthConfig.mockReturnValue(of({ account_center_url: 'https://account.example.com/' }));
+      mockGoogle.rebind.set({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+      build('login');
+      expect(q('.google-rebind a')?.getAttribute('href')).toBe('https://account.example.com/');
+    });
+  });
+
+  // UniAuth: registering and resetting a password happen on the account centre's pages.
+  describe('with the CycleUni account centre', () => {
+    const q = (sel: string) => fixture.nativeElement.querySelector(sel);
+
+    it('the register and forgot-password links lead there', () => {
+      mockAuth.getAuthConfig.mockReturnValue(
+        of({
+          account_center_url: 'https://account.example.com/',
+          register_url: 'https://account.example.com/register',
+          password_reset_url: 'https://account.example.com/forgot-password',
+        }),
+      );
+      build('login');
+      expect(q('a.forgot-password-link')?.getAttribute('href')).toBe('https://account.example.com/forgot-password');
+      expect(q('.auth-toggle a')?.getAttribute('href')).toBe('https://account.example.com/register');
+      expect(q('.auth-toggle a')?.getAttribute('target')).toBe('_blank');
+    });
+
+    it('without one, they stay in the app', () => {
+      build('login');
+      expect(q('a.forgot-password-link')?.getAttribute('target')).toBeNull();
+      expect(q('.auth-toggle a')?.getAttribute('target')).toBeNull();
     });
   });
 

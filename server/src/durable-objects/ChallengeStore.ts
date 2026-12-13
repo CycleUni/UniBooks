@@ -4,6 +4,8 @@ export interface ChallengeRecord {
   challenge: string;
   type: 'reg' | 'auth' | 'mfa' | 'google_verify';
   userId?: string;
+  /** 'mfa' after a UniAuth sign-in: the account's token version, for the session the second step starts. */
+  uav?: number;
 }
 
 interface StoredChallenge {
