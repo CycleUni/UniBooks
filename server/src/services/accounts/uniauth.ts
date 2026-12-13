@@ -12,7 +12,7 @@ import type { Env } from '../../env';
 import { isUniqueViolation } from '../../lib/db';
 import { apiError } from '../../lib/http';
 import { nowIso } from '../../lib/time';
-import type { UniAuthResult, UniAuthUser } from '../../lib/uniauth';
+import type { UniAuthResult, UniAuthSessionCheck, UniAuthUser } from '../../lib/uniauth';
 import { getUser, getUserByEmail, nameColumns } from './users';
 
 export const uniauthEnabled = (env: Env): boolean => env.AUTH_BACKEND === 'uniauth';
@@ -63,4 +63,26 @@ export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
   const row = await getUser(env, au.id);
   if (!row) apiError(409, 'common.errConflict');
   return row;
+}
+
+/**
+ * The refresh-time check (tokens.ts StandingCheck): a locked CycleUni account is 403 auth.errAccountDisabled, a
+ * deleted or unknown one 401 auth.errTokenRevoked; otherwise its token version. UniAuth unreachable or refusing the
+ * call: undefined, and the refresh goes on (an outage there does not sign everyone out here).
+ */
+export async function uniauthStanding(env: Env, userId: string): Promise<number | undefined> {
+  let r: UniAuthResult<UniAuthSessionCheck>;
+  try {
+    r = await env.AUTH!.checkSession({ userId });
+  } catch (e) {
+    console.error('[uniauth] checkSession unreachable', e);
+    return undefined;
+  }
+  if (!r.ok) {
+    console.error(`[uniauth] checkSession refused: ${r.code}`);
+    return undefined;
+  }
+  if (r.data.status === 'locked') apiError(403, 'auth.errAccountDisabled');
+  if (r.data.status !== 'ok') apiError(401, 'auth.errTokenRevoked');
+  return r.data.tokenVersion;
 }

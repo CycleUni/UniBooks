@@ -24,7 +24,7 @@ describe('GoogleAuthService sign-in state', () => {
         { provide: PLATFORM_ID, useValue: 'browser' },
         {
           provide: AuthStore,
-          useValue: { isAuthenticated, loginWithGoogle: vi.fn(() => reply), getAuthConfig: () => of({}) },
+          useValue: { isAuthenticated, loginWithGoogle: vi.fn(() => reply), rebindGoogle: vi.fn(() => reply), getAuthConfig: () => of({}) },
         },
         { provide: I18nService, useValue: { t: (k: string) => k, tOrNull: () => null, lang: signal('zh-TW') } },
         { provide: ThemeService, useValue: { resolved: signal('light') } },
@@ -65,6 +65,39 @@ describe('GoogleAuthService sign-in state', () => {
     reply.error({ status: 403 });
     expect(service.signingIn()).toBe(false);
     expect(toast.error).toHaveBeenCalled();
+  });
+
+  describe('a Google account that no longer matches the CycleUni account', () => {
+    const mismatch = (extra: Record<string, unknown>) => ({
+      status: 409,
+      error: { error: { code: 'auth.errGoogleAccountMismatch', ...extra } },
+    });
+
+    it('offers to relink it with the account password', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-1', email: 'a***@example.com', methods: ['password'] }));
+      expect(service.rebind()).toEqual({ token: 'rt-1', email: 'a***@example.com', withPassword: true });
+
+      const store = TestBed.inject(AuthStore) as any;
+      const relink = new Subject<unknown>();
+      store.rebindGoogle.mockReturnValue(relink);
+      service.confirmRebind('pw').subscribe();
+      expect(store.rebindGoogle).toHaveBeenCalledWith('rt-1', 'pw');
+      relink.next({});
+      expect(service.rebind()).toBeNull();
+    });
+
+    it('an account without a password can only be relinked in the account centre', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-2', email: 'b***@example.com', methods: ['google'] }));
+      expect(service.rebind()).toEqual({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+    });
+
+    it('other failures leave no relink offer', () => {
+      signIn();
+      reply.error({ status: 401, error: { error: { code: 'auth.errIdTokenInvalid' } } });
+      expect(service.rebind()).toBeNull();
+    });
   });
 
   it('stops signing in when a reply signs no one in', () => {

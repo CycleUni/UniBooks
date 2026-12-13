@@ -26,6 +26,8 @@ export interface RefreshTokenPayload {
   jti: string;
   family_id: string;
   auth_time?: number;
+  /** With UniAuth: the CycleUni account's token version when the chain was last checked; a newer one ends the chain. */
+  uav?: number;
 }
 
 export interface ChatTokenPayload {

@@ -7,6 +7,7 @@ import { ToastService } from './toast.service';
 import { parseApiError } from '../api-error.util';
 import { whenPageStable } from '../page-settled';
 import { environment } from '../../../environments/environment';
+import { EMPTY, Observable, tap } from 'rxjs';
 
 
 /** The width Google accepts for its button (200–400 px), from the container's width. */
@@ -51,6 +52,9 @@ export class GoogleAuthService {
   /** A Google credential is with the backend. Stays set after a success, as
    *  the auth page is about to leave; cleared on failure or sign-out. */
   readonly signingIn = signal(false);
+  /** With UniAuth: the Google account picked no longer matches the CycleUni account it is linked to. The auth page
+   *  asks for the account's password to relink it (withPassword), or points to the account centre. */
+  readonly rebind = signal<{ token: string; email: string; withPassword: boolean } | null>(null);
   private openingTimer: ReturnType<typeof setTimeout> | null = null;
   private signingInToast = 0;
   private buttonElementId = '';
@@ -531,8 +535,24 @@ export class GoogleAuthService {
           // (auth.errEmailNotVerified, 403), which is exactly the case that
           // needs explaining.
           this.toast.error(parseApiError(err, this.i18n, 'auth.errGoogleLoginFailed'));
+          this.rebind.set(rebindOffer(err));
         }
       });
     }
   }
+
+  /** Relink the Google account offered in `rebind` with the account's password; a sign-in like any other. */
+  confirmRebind(password: string): Observable<any> {
+    const offer = this.rebind();
+    if (!offer) return EMPTY;
+    return this.authStore.rebindGoogle(offer.token, password).pipe(tap(() => this.rebind.set(null)));
+  }
+}
+
+/** The relink offer in a Google sign-in's auth.errGoogleAccountMismatch, or null. */
+function rebindOffer(err: any): { token: string; email: string; withPassword: boolean } | null {
+  const body = err?.error?.error;
+  if (body?.code !== 'auth.errGoogleAccountMismatch' || typeof body.rebindToken !== 'string' || !body.rebindToken) return null;
+  const methods = Array.isArray(body.methods) ? body.methods : [];
+  return { token: body.rebindToken, email: typeof body.email === 'string' ? body.email : '', withPassword: methods.includes('password') };
 }

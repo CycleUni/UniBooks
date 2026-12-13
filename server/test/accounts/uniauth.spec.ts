@@ -148,3 +148,195 @@ describe('AUTH_BACKEND=uniauth', () => {
     expect(local.status).toBe(404);
   });
 });
+
+async function send(path: string, init: RequestInit, e: typeof env): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await app.request(`http://x${path}`, init, e, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+/** A UniAuth stand-in that signs `user` in and answers checkSession / rebind as given. */
+function signedInEnv(user: UniAuthUser, rpc: Partial<Record<keyof UniAuthRpc, unknown>> = {}) {
+  const ok = { ok: true, data: { user } };
+  const AUTH = {
+    signInWithPassword: vi.fn().mockResolvedValue(ok),
+    signInWithIdToken: vi.fn().mockResolvedValue(ok),
+    checkSession: vi.fn().mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: user.tokenVersion, consentsOutdated: false } }),
+    ...rpc,
+  } as unknown as UniAuthRpc;
+  return { ...env, AUTH_BACKEND: 'uniauth', AUTH, ACCOUNT_CENTER_URL: 'https://account.example.com/' };
+}
+
+async function signIn(e: typeof env, email: string) {
+  const res = await post('/api/v1/auth/login', { ...creds, email }, e);
+  expect(res.status).toBe(200);
+  return sessionOf(res);
+}
+
+const json = (access: string, method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+describe('AUTH_BACKEND=uniauth: the account itself lives in the account centre', () => {
+  it.each([
+    ['/api/v1/auth/register', { email: 'new@example.com', password: 'Str0ng-Pass-Phrase!' }],
+    ['/api/v1/auth/register/resend', { email: 'new@example.com' }],
+    ['/api/v1/auth/verify-registration', { token: 'x' }],
+    ['/api/v1/auth/password/reset/request', { email: 'books1@example.com' }],
+    ['/api/v1/auth/password/reset/confirm', { token: 'x', password: 'Str0ng-Pass-Phrase!' }],
+    ['/api/v1/auth/email/change/confirm', { token: 'x' }],
+    ['/api/v1/auth/passkeys/login/options', {}],
+    ['/api/v1/auth/passkeys/login/verify', {}],
+  ])('%s is refused with 409 auth.errManagedByAccountCenter', async (path, body) => {
+    const res = await post(path, body, signedInEnv(au()));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: { code: 'auth.errManagedByAccountCenter' } });
+  });
+
+  it('signed in: password change and removal, e-mail change cancel and account deletion are refused', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-own-1', email: 'own1@example.com' }));
+    const { access } = await signIn(e, 'own1@example.com');
+    for (const [path, method, body] of [
+      ['/api/v1/auth/password', 'POST', { current_password: 'x', new_password: 'Str0ng-Pass-Phrase!' }],
+      ['/api/v1/auth/password/remove', 'POST', {}],
+      ['/api/v1/auth/email/change/cancel', 'POST', {}],
+      ['/api/v1/auth/me', 'DELETE', undefined],
+    ] as const) {
+      const res = await send(path, json(access, method, body), e);
+      expect([path, res.status]).toEqual([path, 409]);
+    }
+  });
+
+  it('PATCH /me: a new name or e-mail is refused; the same name and the other fields still save', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-own-2', email: 'own2@example.com', givenName: 'Books', familyName: 'One' }));
+    const { access } = await signIn(e, 'own2@example.com');
+    const me = (await (await send('/api/v1/auth/me', json(access, 'GET'), e)).json()) as Record<string, unknown>;
+
+    const rename = await send('/api/v1/auth/me', json(access, 'PATCH', { first_name: 'Someone' }), e);
+    expect(rename.status).toBe(409);
+    const move = await send('/api/v1/auth/me', json(access, 'PATCH', { email: 'other@example.com', current_password: 'x' }), e);
+    expect(move.status).toBe(409);
+
+    const same = await send(
+      '/api/v1/auth/me',
+      json(access, 'PATCH', { first_name: me.first_name, last_name: me.last_name, email: 'OWN2@example.com', show_avatar: false }),
+      e,
+    );
+    expect(same.status).toBe(200);
+    expect(await same.json()).toMatchObject({ show_avatar: false });
+  });
+
+  it('local accounts are untouched by the guard', async () => {
+    const res = await post('/api/v1/auth/password/reset/request', { email: 'nobody@example.com' }, { ...env, AUTH_BACKEND: 'local' });
+    expect(res.status).not.toBe(409);
+  });
+
+  it('GET /auth/config names the account centre only with UniAuth', async () => {
+    const shared = await (await send('/api/v1/auth/config', {}, signedInEnv(au()))).json();
+    expect(shared).toMatchObject({ account_center_url: 'https://account.example.com/' });
+    const local = await (
+      await send('/api/v1/auth/config', {}, { ...env, AUTH_BACKEND: 'local', ACCOUNT_CENTER_URL: 'https://account.example.com/' })
+    ).json();
+    expect(local).toMatchObject({ account_center_url: '' });
+  });
+});
+
+describe('AUTH_BACKEND=uniauth: a refresh asks UniAuth whether the session still stands', () => {
+  const refresh = (e: typeof env, token: string) => post('/api/v1/auth/refresh', { refresh: token }, e);
+
+  it('a standing account at the same token version refreshes', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-1', email: 'rf1@example.com', tokenVersion: 3 }));
+    const s = await signIn(e, 'rf1@example.com');
+    const res = await refresh(e, s.refresh);
+    expect(res.status).toBe(200);
+    expect(e.AUTH!.checkSession).toHaveBeenCalledWith({ userId: 'ua-rf-1' });
+  });
+
+  it('signed out everywhere at UniAuth (a newer token version): 401 auth.errTokenRevoked, and the chain is gone', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-2', email: 'rf2@example.com', tokenVersion: 3 }));
+    const s = await signIn(e, 'rf2@example.com');
+    const later = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi.fn().mockResolvedValue({ ok: true, data: { status: 'ok', tokenVersion: 4, consentsOutdated: false } }),
+      } as unknown as UniAuthRpc,
+    };
+    const res = await refresh(later, s.refresh);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: { code: 'auth.errTokenRevoked' } });
+    expect((await refresh(e, s.refresh)).status).toBe(401);
+  });
+
+  it.each([
+    ['locked', 403, 'auth.errAccountDisabled'],
+    ['deleted', 401, 'auth.errTokenRevoked'],
+    ['not_found', 401, 'auth.errTokenRevoked'],
+  ])('status %s: %i %s', async (status, http, code) => {
+    await seedReference();
+    const email = `rf-${status}@example.com`;
+    const e = signedInEnv(au({ id: `ua-rf-${status}`, email }));
+    const s = await signIn(e, email);
+    const gone = {
+      ...e,
+      AUTH: {
+        ...e.AUTH,
+        checkSession: vi.fn().mockResolvedValue({ ok: true, data: { status, tokenVersion: 0, consentsOutdated: false } }),
+      } as unknown as UniAuthRpc,
+    };
+    const res = await refresh(gone, s.refresh);
+    expect(res.status).toBe(http);
+    expect(await res.json()).toEqual({ error: { code } });
+  });
+
+  it('UniAuth unreachable: the refresh still goes through', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-3', email: 'rf3@example.com' }));
+    const s = await signIn(e, 'rf3@example.com');
+    const down = {
+      ...e,
+      AUTH: { ...e.AUTH, checkSession: vi.fn().mockRejectedValue(new Error('unreachable')) } as unknown as UniAuthRpc,
+    };
+    expect((await refresh(down, s.refresh)).status).toBe(200);
+  });
+
+  it('local accounts do not call UniAuth on refresh', async () => {
+    await seedReference();
+    const e = signedInEnv(au({ id: 'ua-rf-4', email: 'rf4@example.com' }));
+    const s = await signIn(e, 'rf4@example.com');
+    expect((await refresh({ ...e, AUTH_BACKEND: 'local' }, s.refresh)).status).toBe(200);
+    expect(e.AUTH!.checkSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('AUTH_BACKEND=uniauth: Google account mismatch', () => {
+  it('POST /auth/google/rebind proves the password at UniAuth and signs in', async () => {
+    await seedReference();
+    const rebind = vi.fn().mockResolvedValue({ ok: true, data: { user: au({ id: 'ua-rb-1', email: 'rb1@example.com' }) } });
+    const e = signedInEnv(au(), { rebind });
+    const res = await post('/api/v1/auth/google/rebind', { rebind_token: 'rt-1', password: 'pw' }, e);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ code: 'auth.loginSuccess', user_id: 'ua-rb-1' });
+    expect(rebind).toHaveBeenCalledWith({ rebindToken: 'rt-1', proof: { type: 'password', password: 'pw' }, clientIp: undefined });
+    expect(sessionOf(res).access).not.toBe('');
+  });
+
+  it('a refused rebind passes through; bad input is a 400; local accounts have no such route', async () => {
+    const rebind = vi.fn().mockResolvedValue({ ok: false, code: 'auth.errRebindTokenInvalid', status: 400 });
+    const e = signedInEnv(au(), { rebind });
+    const refused = await post('/api/v1/auth/google/rebind', { rebind_token: 'rt-x', password: 'pw' }, e);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: { code: 'auth.errRebindTokenInvalid' } });
+    expect((await post('/api/v1/auth/google/rebind', { rebind_token: 'rt-x' }, e)).status).toBe(400);
+    expect(
+      (await post('/api/v1/auth/google/rebind', { rebind_token: 'rt-x', password: 'pw' }, { ...e, AUTH_BACKEND: 'local' })).status,
+    ).toBe(404);
+  });
+});

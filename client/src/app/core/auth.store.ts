@@ -822,6 +822,23 @@ export class AuthStore {
   }
 
   /**
+   * With UniAuth: a Google account that no longer matches the CycleUni account it is linked to. The sign-in answered
+   * auth.errGoogleAccountMismatch with a short-lived rebind token; the account's password relinks it and signs in.
+   */
+  rebindGoogle(rebindToken: string, password: string): Observable<any> {
+    return this.http.post<any>('/auth/google/rebind', { rebind_token: rebindToken, password }).pipe(
+      switchMap(response => this.withSecondStep(response)),
+      tap(response => {
+        if (isLoginSuccess(response)) {
+          this.signInPending = true;
+          this.markSignedIn();
+          this.ga.trackLogin('Google');
+        }
+      })
+    );
+  }
+
+  /**
    * Passkey two-step: when the first step (password or Google) was accepted
    * but the account wants a passkey too, the server answers with a challenge
    * instead of a session. Ask the browser for the passkey and send it back;

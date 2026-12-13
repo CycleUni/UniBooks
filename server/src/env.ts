@@ -59,6 +59,8 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   /** "uniauth": password and Google sign-in go through the AUTH service (UniAuth); anything else: UniBooks' own. */
   AUTH_BACKEND?: string;
+  /** With AUTH_BACKEND=uniauth: the CycleUni account centre (GET /auth/config `account_center_url`). */
+  ACCOUNT_CENTER_URL?: string;
   /** UniAuth RPC (UniBooksClient entrypoint). See lib/uniauth.ts. */
   AUTH?: UniAuthRpc;
   /** Only when the ISBNNET service binding is unavailable (e.g. local dev). */

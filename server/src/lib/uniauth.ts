@@ -35,6 +35,23 @@ export interface UniAuthExchange {
   [key: string]: unknown;
 }
 
+/**
+ * UniAuth's own codes that its sign-in RPCs answer and unwrapAuth passes to the app unchanged (UniAuth
+ * src/lib/errors.ts). The app translates each one; client/src/app/core/api-error.util.spec.ts reads this list.
+ */
+export const UNIAUTH_ERROR_CODES = [
+  'auth.errEmailUnverified',
+  'auth.errIdTokenInvalid',
+  'auth.errIdentityTaken',
+  'auth.errGoogleAccountMismatch',
+  'auth.errRebindTokenInvalid',
+  'auth.errTurnstileFailed',
+  'auth.errSecondFactorRequired',
+  'auth.errAccountRestricted',
+  'common.errConflict',
+  'common.errUnavailable',
+] as const;
+
 export interface UniAuthRpc {
   ping(): UniAuthResult<{ client: string; env: string }>;
   signInWithPassword(input: {

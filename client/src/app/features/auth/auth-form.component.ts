@@ -175,6 +175,36 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.googleAuth.buttonFailed();
   }
 
+  /** UniAuth: the Google account picked is not the one linked to the CycleUni account (null: nothing to relink). */
+  get googleRebind() {
+    return this.googleAuth.rebind();
+  }
+  rebindPassword = '';
+  rebinding = false;
+
+  /** Relink the Google account just picked, proving the CycleUni account with its password; signs in on success. */
+  onRebind() {
+    if (this.rebinding || !this.rebindPassword) return;
+    this.rebinding = true;
+    this.clientAuthError = '';
+    this.lastAuthError = null;
+    this.lastAuthAction = 'login';
+    this.googleAuth.confirmRebind(this.rebindPassword).subscribe({
+      next: () => {
+        this.rebinding = false;
+        this.rebindPassword = '';
+        this.authIsError = false;
+        this.cdr.markForCheck();
+      },
+      error: (err) => {
+        this.rebinding = false;
+        this.lastAuthError = err;
+        this.authIsError = true;
+        this.cdr.markForCheck();
+      },
+    });
+  }
+
   get googleSigningIn(): boolean {
     return this.googleAuth.signingIn();
   }

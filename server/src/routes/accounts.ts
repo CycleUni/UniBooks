@@ -8,6 +8,7 @@ import { afterResponse, apiError, fieldErrors, pagination, readJson } from '../l
 import { LIMITS } from '../lib/limits';
 import { activeRegions, getRegion, isVerifiedIn, liveVerification } from '../lib/region';
 import { authMiddleware, optionalAuthMiddleware, requireRecentSignIn, requireStaff } from '../middleware/auth';
+import { localAccountsOnly } from '../middleware/localAccounts';
 import { checkRate, outcomeLimit, platformRateLimit, rateLimit, takeRate } from '../middleware/rateLimit';
 import { turnstileEnabled, verifyTurnstile } from '../lib/turnstile';
 import { InvalidTokenError, verifyToken } from '../lib/jwt';
@@ -68,7 +69,8 @@ import {
 } from '../services/accounts/passkeys';
 import { UUID_RE } from '../lib/uuid';
 import { nowIso } from '../lib/time';
-import { mirrorUser, uniauthEnabled, unwrapAuth } from '../services/accounts/uniauth';
+import { mirrorUser, uniauthEnabled, uniauthStanding, unwrapAuth } from '../services/accounts/uniauth';
+import type { UniAuthExchange } from '../lib/uniauth';
 import { isUniqueViolation } from '../lib/db';
 import { issueMemberToken, verifyMemberToken } from '../lib/member-token';
 import { normalizeStudentNumber } from '../lib/studentNumber';
@@ -179,7 +181,7 @@ async function assertChallenge(c: C, token: unknown): Promise<void> {
   if (!(await verifyTurnstile(c.env, token, c.req.header('CF-Connecting-IP')))) apiError(403, 'auth.errChallengeFailed', site);
 }
 
-accountRoutes.post('/register', rateLimit('register', RATES.register), async (c) => {
+accountRoutes.post('/register', localAccountsOnly(), rateLimit('register', RATES.register), async (c) => {
   const body = await readJson(c.req);
   await assertChallenge(c, body.cf_turnstile_response);
   const fields: Record<string, string[]> = {};
@@ -276,7 +278,7 @@ accountRoutes.post('/register', rateLimit('register', RATES.register), async (c)
  * whose links have all lapsed has nothing to check against; it is registered
  * again instead (errRegistrationExpired), which /register already allows.
  */
-accountRoutes.post('/register/resend', rateLimit('register-resend', RATES.login), async (c) => {
+accountRoutes.post('/register/resend', localAccountsOnly(), rateLimit('register-resend', RATES.login), async (c) => {
   const { email: raw, password } = await readJson(c.req);
   if (!raw || typeof raw !== 'string' || !password || typeof password !== 'string') apiError(400, 'auth.errValidation');
   const email = raw.trim().toLowerCase();
@@ -320,7 +322,7 @@ accountRoutes.post('/register/resend', rateLimit('register-resend', RATES.login)
  * squatter's link would activate their account with the squatter's
  * password. A wrong password leaves the link usable for another try.
  */
-accountRoutes.post('/verify-registration', rateLimit('activate', RATES.login), async (c) => {
+accountRoutes.post('/verify-registration', localAccountsOnly(), rateLimit('activate', RATES.login), async (c) => {
   const { token, password, id } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   const record = await ott.read(c.env, ott.REGISTER, token, id);
@@ -944,7 +946,7 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
         clientIp: c.req.header('CF-Connecting-IP'),
       }),
     );
-    return finishUniauthSignIn(c, await mirrorUser(c.env, exchange.user), false, exchange.consentsRequired);
+    return finishUniauthSignIn(c, exchange);
   }
   // Per account too, not only per IP: a password guessed from many IPs.
   // Only wrong passwords count, so the owner's own sign-ins never use it up.
@@ -1003,17 +1005,15 @@ accountRoutes.post('/login', rateLimit('login', RATES.login), async (c) => {
   return c.json({ code: 'auth.loginSuccess', user_id: user.id });
 });
 
-/** The end of a sign-in UniAuth accepted: UniBooks' own ban check, second factor and session. */
-async function finishUniauthSignIn(
-  c: C,
-  user: Awaited<ReturnType<typeof mirrorUser>>,
-  withRegion = false,
-  consentsRequired: readonly string[] = [],
-) {
+/** The end of a sign-in UniAuth accepted: the local mirror, UniBooks' own ban check, second factor and session. */
+async function finishUniauthSignIn(c: C, exchange: UniAuthExchange, withRegion = false) {
+  const user = await mirrorUser(c.env, exchange.user);
+  const consentsRequired = exchange.consentsRequired ?? [];
   if (accountDisabled(user)) apiError(403, 'auth.errAccountDisabled');
   const second = await beginSecondFactor(c, user);
   if (second) return second;
-  setSession(c, await issueTokens(c.env, user.id));
+  // The account's token version rides in the refresh token; a newer one at UniAuth ends the session (/refresh).
+  setSession(c, await issueTokens(c.env, user.id, exchange.user.tokenVersion));
   await touchLastLogin(c.env, user.id);
   // Terms the person has not accepted at UniAuth: the app shows them (GET/POST /auth/terms) before going on.
   const terms = consentsRequired.length > 0 ? { terms_required: consentsRequired } : {};
@@ -1054,7 +1054,8 @@ accountRoutes.post('/refresh', rateLimit('refresh_token', RATES.refresh), async 
   const refresh = refreshTokenFrom(c, await readJson(c.req));
   if (!refresh) apiError(401, 'auth.errInvalidToken');
   try {
-    setSession(c, await rotateRefreshToken(c.env, refresh));
+    const standing = uniauthEnabled(c.env) ? (userId: string) => uniauthStanding(c.env, userId) : undefined;
+    setSession(c, await rotateRefreshToken(c.env, refresh, standing));
   } catch (e) {
     // A refused refresh token (401/403) ends the browser session too; a 503
     // (token store down) is transient and keeps the cookies.
@@ -1076,8 +1077,7 @@ accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
         clientIp: c.req.header('CF-Connecting-IP'),
       }),
     );
-    const mirrored = await mirrorUser(c.env, exchange.user);
-    return finishUniauthSignIn(c, mirrored, true, exchange.consentsRequired);
+    return finishUniauthSignIn(c, exchange, true);
   }
   const clientId = c.env.GOOGLE_CLIENT_ID;
   if (!clientId) {
@@ -1188,6 +1188,19 @@ accountRoutes.post('/google', rateLimit('login', RATES.login), async (c) => {
   return c.json({ code: 'auth.loginSuccess', user_id: user.id, user: { is_verified: isVerified } });
 });
 
+// Google sign-in whose Google account no longer matches the CycleUni account it is linked to: UniAuth answered 409
+// auth.errGoogleAccountMismatch with a short-lived rebindToken. The person proves the account with its password and
+// UniAuth links the new Google account; the answer is a sign-in like any other.
+accountRoutes.post('/google/rebind', rateLimit('login', RATES.login), async (c) => {
+  if (!uniauthEnabled(c.env)) apiError(404, 'common.errNotFound');
+  const { rebind_token: rebindToken, password } = await readJson(c.req);
+  if (typeof rebindToken !== 'string' || !rebindToken || typeof password !== 'string' || !password) apiError(400, 'auth.errValidation');
+  const exchange = unwrapAuth(
+    await c.env.AUTH!.rebind({ rebindToken, proof: { type: 'password', password }, clientIp: c.req.header('CF-Connecting-IP') }),
+  );
+  return finishUniauthSignIn(c, exchange, true);
+});
+
 accountRoutes.get('/config', (c) => {
   // Firebase web config: public values, but only offered once push is fully set up.
   const env = c.env as AppEnv['Bindings'] & Record<string, string | undefined>;
@@ -1200,7 +1213,9 @@ accountRoutes.get('/config', (c) => {
   };
   const fcmConfigured = !!env.FIREBASE_SERVICE_ACCOUNT_JSON && !!env.FIREBASE_PROJECT_ID;
   const complete = fcmConfigured && web.api_key && web.app_id && web.messaging_sender_id && web.vapid_key;
-  return c.json({ google_client_id: c.env.GOOGLE_CLIENT_ID ?? '', fcm: complete ? web : null });
+  // With UniAuth, the CycleUni account centre: where the app sends people to register, reset a password or change their name.
+  const accountCenter = uniauthEnabled(c.env) ? (c.env.ACCOUNT_CENTER_URL?.trim() ?? '') : '';
+  return c.json({ google_client_id: c.env.GOOGLE_CLIENT_ID ?? '', fcm: complete ? web : null, account_center_url: accountCenter });
 });
 
 accountRoutes.post('/logout', optionalAuthMiddleware(), async (c) => {
@@ -1281,11 +1296,11 @@ accountRoutes.post(
   },
 );
 
-accountRoutes.post('/passkeys/login/options', rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
+accountRoutes.post('/passkeys/login/options', localAccountsOnly(), rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
   return getPasskeyLoginOptions(c);
 });
 
-accountRoutes.post('/passkeys/login/verify', rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
+accountRoutes.post('/passkeys/login/verify', localAccountsOnly(), rateLimit('passkey-login', RATES.passkeyLogin), async (c) => {
   return verifyPasskeyLogin(c);
 });
 
@@ -1315,7 +1330,7 @@ accountRoutes.delete('/passkeys/:id', authMiddleware(), requireRecentSignIn(), a
 // Passwords
 // ---------------------------------------------------------------------------
 
-accountRoutes.post('/password', authMiddleware(), rateLimit('password_change', RATES.passwordChange), async (c) => {
+accountRoutes.post('/password', authMiddleware(), localAccountsOnly(), rateLimit('password_change', RATES.passwordChange), async (c) => {
   const user = await currentUser(c);
   const { old_password: oldPassword, new_password: newPassword } = await readJson(c.req);
   // Changes an existing password only. A Google-only account stays without
@@ -1337,50 +1352,61 @@ accountRoutes.post('/password', authMiddleware(), rateLimit('password_change', R
   return c.json({ code: 'acct.passwordUpdated' });
 });
 
-accountRoutes.post('/password/remove', authMiddleware(), rateLimit('password_change', RATES.passwordChange), async (c) => {
-  const user = await currentUser(c);
-  const { password } = await readJson(c.req);
-  if (!password || typeof password !== 'string') apiError(400, 'common.errValidation');
-  // A password may go only when another way to sign in remains: a linked Google account or a passkey.
-  if (!user.googleId && !(await countUserPasskeys(c.env, user.id))) apiError(400, 'auth.errNoOtherSignIn');
-  if (isStaffRole(user.role)) apiError(400, 'auth.errStaffCannotRemovePassword');
-  if (!user.passwordHash) apiError(400, 'auth.errNoUsablePassword');
-  if (!(await checkPassword(password, user.passwordHash))) apiError(400, 'auth.errInvalidPassword');
-  await createDb(c.env.DB).update(users).set({ passwordHash: null, updatedAt: nowIso() }).where(eq(users.id, user.id)).run();
-  return c.json({ code: 'acct.passwordRemoved' });
-});
+accountRoutes.post(
+  '/password/remove',
+  authMiddleware(),
+  localAccountsOnly(),
+  rateLimit('password_change', RATES.passwordChange),
+  async (c) => {
+    const user = await currentUser(c);
+    const { password } = await readJson(c.req);
+    if (!password || typeof password !== 'string') apiError(400, 'common.errValidation');
+    // A password may go only when another way to sign in remains: a linked Google account or a passkey.
+    if (!user.googleId && !(await countUserPasskeys(c.env, user.id))) apiError(400, 'auth.errNoOtherSignIn');
+    if (isStaffRole(user.role)) apiError(400, 'auth.errStaffCannotRemovePassword');
+    if (!user.passwordHash) apiError(400, 'auth.errNoUsablePassword');
+    if (!(await checkPassword(password, user.passwordHash))) apiError(400, 'auth.errInvalidPassword');
+    await createDb(c.env.DB).update(users).set({ passwordHash: null, updatedAt: nowIso() }).where(eq(users.id, user.id)).run();
+    return c.json({ code: 'acct.passwordRemoved' });
+  },
+);
 
-accountRoutes.post('/password/reset/request', rateLimit('password-reset-request', RATES.passwordResetRequest), async (c) => {
-  const { email: raw, cf_turnstile_response: challenge } = await readJson(c.req);
-  if (!raw || typeof raw !== 'string') apiError(400, 'common.errValidation');
-  await assertChallenge(c, challenge);
-  const email = raw.trim();
-  const sent = { code: 'acct.passwordResetSent' };
-  // Per (address, caller) and, looser, per address, so one mailbox cannot be
-  // flooded from many addresses while a stranger asking for someone's address
-  // uses up their own allowance, not the owner's. Checked for every address,
-  // known or not, so the limit says nothing about which ones exist. Over it,
-  // the request gets the usual answer and no email.
-  const ip = c.req.header('CF-Connecting-IP') ?? 'local';
-  const key = email.toLowerCase();
-  if (
-    !(await takeRate(c, 'password-reset-request-pair', RATES.passwordResetRequestPair, `email:${key}|ip:${ip}`)) ||
-    !(await takeRate(c, 'password-reset-request-email', RATES.passwordResetRequest, `email:${key}`))
-  ) {
+accountRoutes.post(
+  '/password/reset/request',
+  localAccountsOnly(),
+  rateLimit('password-reset-request', RATES.passwordResetRequest),
+  async (c) => {
+    const { email: raw, cf_turnstile_response: challenge } = await readJson(c.req);
+    if (!raw || typeof raw !== 'string') apiError(400, 'common.errValidation');
+    await assertChallenge(c, challenge);
+    const email = raw.trim();
+    const sent = { code: 'acct.passwordResetSent' };
+    // Per (address, caller) and, looser, per address, so one mailbox cannot be
+    // flooded from many addresses while a stranger asking for someone's address
+    // uses up their own allowance, not the owner's. Checked for every address,
+    // known or not, so the limit says nothing about which ones exist. Over it,
+    // the request gets the usual answer and no email.
+    const ip = c.req.header('CF-Connecting-IP') ?? 'local';
+    const key = email.toLowerCase();
+    if (
+      !(await takeRate(c, 'password-reset-request-pair', RATES.passwordResetRequestPair, `email:${key}|ip:${ip}`)) ||
+      !(await takeRate(c, 'password-reset-request-email', RATES.passwordResetRequest, `email:${key}`))
+    ) {
+      return c.json(sent);
+    }
+
+    const user = await getUserByEmail(c.env, email);
+    // The same answer whatever happens: no way to probe which addresses exist.
+    // Google-linked accounts included: a mailbox link is how a passwordless account gets a password back.
+    if (!user || accountDisabled(user)) return c.json(sent);
+
+    const { token } = await ott.issue(c.env, ott.PASSWORD_RESET, user.id, ott.PASSWORD_RESET_TTL);
+    await sendLinkEmail(c, 'passwordReset', user.id, user.email, '', `/forgot-password?token=${token}`);
     return c.json(sent);
-  }
+  },
+);
 
-  const user = await getUserByEmail(c.env, email);
-  // The same answer whatever happens: no way to probe which addresses exist.
-  // Google-linked accounts included: a mailbox link is how a passwordless account gets a password back.
-  if (!user || accountDisabled(user)) return c.json(sent);
-
-  const { token } = await ott.issue(c.env, ott.PASSWORD_RESET, user.id, ott.PASSWORD_RESET_TTL);
-  await sendLinkEmail(c, 'passwordReset', user.id, user.email, '', `/forgot-password?token=${token}`);
-  return c.json(sent);
-});
-
-accountRoutes.post('/password/reset/confirm', async (c) => {
+accountRoutes.post('/password/reset/confirm', localAccountsOnly(), async (c) => {
   const { token, new_password: newPassword } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   if (!newPassword || typeof newPassword !== 'string') apiError(400, 'common.errValidation');
@@ -1409,7 +1435,7 @@ accountRoutes.post('/password/reset/confirm', async (c) => {
 // Email change
 // ---------------------------------------------------------------------------
 
-accountRoutes.post('/email/change/confirm', rateLimit('password_change', RATES.passwordChange), async (c) => {
+accountRoutes.post('/email/change/confirm', localAccountsOnly(), rateLimit('password_change', RATES.passwordChange), async (c) => {
   const { token } = await readJson(c.req);
   if (!token) apiError(400, 'auth.errMissingToken');
   const record = await ott.read(c.env, ott.EMAIL_CHANGE, token);
@@ -1450,7 +1476,7 @@ accountRoutes.post('/email/change/confirm', rateLimit('password_change', RATES.p
   return c.json({ code: 'acct.emailChanged' });
 });
 
-accountRoutes.post('/email/change/cancel', authMiddleware(), async (c) => {
+accountRoutes.post('/email/change/cancel', authMiddleware(), localAccountsOnly(), async (c) => {
   await ott.cancelEmailChange(c.env, c.get('user')!.id);
   return c.json({ code: 'acct.emailChangeCancelled' });
 });
@@ -1645,6 +1671,14 @@ accountRoutes.patch('/me', authMiddleware(), async (c) => {
     if (v !== undefined && v !== null && typeof v !== 'string') fieldErrors({ [key]: ['common.errValidation'] });
   }
   if (email !== undefined && email !== null && typeof email !== 'string') fieldErrors({ email: ['common.errValidation'] });
+  // The name and the sign-in address belong to the CycleUni account: changed in the account centre, mirrored here.
+  if (uniauthEnabled(c.env)) {
+    const renamed =
+      (typeof firstName === 'string' && firstName.trim() !== user.firstName) ||
+      (typeof lastName === 'string' && lastName.trim() !== user.lastName);
+    const moved = typeof email === 'string' && email.trim().toLowerCase() !== user.email;
+    if (renamed || moved) apiError(409, 'auth.errManagedByAccountCenter');
+  }
 
   let sets: Partial<InsertUser> = {};
   if (typeof showAvatar === 'boolean' && showAvatar !== !!user.showAvatar) sets.showAvatar = showAvatar ? 1 : 0;
@@ -1713,7 +1747,7 @@ accountRoutes.patch('/me', authMiddleware(), async (c) => {
   return c.json(await serializeUser(c, fresh));
 });
 
-accountRoutes.delete('/me', authMiddleware(), requireRecentSignIn(), async (c) => {
+accountRoutes.delete('/me', authMiddleware(), localAccountsOnly(), requireRecentSignIn(), async (c) => {
   // Irreversible: a session alone (a stolen cookie, a browser left open) is not enough.
   // Anonymizes rather than removes. (A 204 cannot carry a body.)
   await deleteAccount(c.env, c.get('user')!.id);

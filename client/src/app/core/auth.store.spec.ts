@@ -823,6 +823,7 @@ describe('AuthStore cookie session', () => {
   it.each([
     ['password', (store: AuthStore) => store.login('a@b.c', 'pw'), '/auth/login'],
     ['Google', (store: AuthStore) => store.loginWithGoogle('google-credential'), '/auth/google'],
+    ['Google relink', (store: AuthStore) => store.rebindGoogle('rebind-token', 'pw'), '/auth/google/rebind'],
     ['registration link', (store: AuthStore) => store.verifyRegistration('mail-token', 'pw'), '/auth/verify-registration'],
   ])('never writes a token to storage on a %s sign-in', async (_how, signIn, url) => {
     const store = build();

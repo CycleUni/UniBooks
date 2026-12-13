@@ -59,12 +59,14 @@ async function mintPair(
   userId: string,
   family: string | null,
   authTime: number,
+  uav?: number,
 ): Promise<{ jti: string; family: string; pair: TokenPair }> {
   const jti = newHexId();
   const familyId = family ?? jti;
+  const version = uav === undefined ? {} : { uav };
   const [access, refresh] = await Promise.all([
     signToken('access', { user_id: userId, auth_time: authTime }, env),
-    signToken('refresh', { user_id: userId, jti, family_id: familyId, auth_time: authTime }, env),
+    signToken('refresh', { user_id: userId, jti, family_id: familyId, auth_time: authTime, ...version }, env),
   ]);
   return { jti, family: familyId, pair: { access, refresh } };
 }
@@ -82,9 +84,12 @@ function insertStatement(db: Database, jti: string, userId: string, family: stri
   });
 }
 
-/** Issue a pair for a sign-in that just happened, and whitelist its refresh token. A new chain starts. */
-export async function issueTokens(env: Env, userId: string): Promise<TokenPair> {
-  const { jti, family: familyId, pair } = await mintPair(env, userId, null, Math.floor(Date.now() / 1000));
+/**
+ * Issue a pair for a sign-in that just happened, and whitelist its refresh token. A new chain starts. `uav`: the
+ * UniAuth token version of a sign-in through UniAuth, checked again at every refresh.
+ */
+export async function issueTokens(env: Env, userId: string, uav?: number): Promise<TokenPair> {
+  const { jti, family: familyId, pair } = await mintPair(env, userId, null, Math.floor(Date.now() / 1000), uav);
   await strict(() => insertStatement(createDb(env.DB), jti, userId, familyId).run());
   return pair;
 }
@@ -164,11 +169,18 @@ function graceTokens(row: TokenRow): TokenPair | null {
 }
 
 /**
- * POST /auth/refresh/. Throws the API error to
- * answer; returns the pair otherwise.
+ * Asked at every refresh when an upstream account (UniAuth) owns sign-in: throws the API error to answer when the
+ * account no longer stands, else returns its current token version (undefined: not known, e.g. unreachable).
  */
-export async function rotateRefreshToken(env: Env, raw: string): Promise<TokenPair> {
-  let claims: { jti: string; user_id: string; auth_time?: number };
+export type StandingCheck = (userId: string) => Promise<number | undefined>;
+
+/**
+ * POST /auth/refresh/. Throws the API error to
+ * answer; returns the pair otherwise. With `standing`, a refused account or a token version newer than the
+ * chain's ends the chain.
+ */
+export async function rotateRefreshToken(env: Env, raw: string, standing?: StandingCheck): Promise<TokenPair> {
+  let claims: { jti: string; user_id: string; auth_time?: number; uav?: number };
   try {
     claims = await verifyToken('refresh', raw, env);
   } catch (e) {
@@ -206,10 +218,29 @@ export async function rotateRefreshToken(env: Env, raw: string): Promise<TokenPa
     apiError(403, 'auth.errAccountDisabled');
   }
 
+  // Signed out everywhere, locked or deleted upstream: this chain ends. A chain from before the version was
+  // recorded (no uav) starts carrying it.
+  const family = row.family_id || row.jti;
+  let uav = typeof claims.uav === 'number' ? claims.uav : undefined;
+  if (standing) {
+    let version: number | undefined;
+    try {
+      version = await standing(userId);
+    } catch (e) {
+      await revokeFamily(env, family, userId);
+      throw e;
+    }
+    if (version !== undefined && uav !== undefined && version > uav) {
+      await revokeFamily(env, family, userId);
+      apiError(401, 'auth.errTokenRevoked');
+    }
+    uav = version ?? uav;
+  }
+
   // Record the new pair and retire the old token in one transaction; the
   // retirement is conditional, so of two concurrent rotations exactly one wins.
   // A refresh is not a sign-in: the new pair keeps the chain's sign-in time.
-  const minted = await mintPair(env, userId, row.family_id || row.jti, claims.auth_time ?? 0);
+  const minted = await mintPair(env, userId, family, claims.auth_time ?? 0, uav);
   const [, retired] = await strict(() =>
     db.batch([
       insertStatement(db, minted.jti, userId, minted.family),

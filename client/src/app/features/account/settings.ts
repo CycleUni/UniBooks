@@ -59,6 +59,8 @@ export class SettingsComponent implements OnInit {
   isLoading = false;
   profileLoaded = false;
   profileLoadFailed = false;
+  /** With UniAuth: the CycleUni account centre, where the name, sign-in e-mail, password and deletion are managed. */
+  accountCenterUrl = '';
   settingsIsError = false;
   isGoogleLinked = false;
   avatarUrl = '';
@@ -175,6 +177,13 @@ export class SettingsComponent implements OnInit {
 
   ngOnInit() {
     this.loadProfile();
+    this.authStore.getAuthConfig().subscribe({
+      next: (config) => {
+        this.accountCenterUrl = typeof config?.account_center_url === 'string' ? config.account_center_url : '';
+        this.cdr.markForCheck();
+      },
+      error: () => {},
+    });
     this.loadSchoolsMetadata();
     if (this.supportsPasskeys) {
       this.loadPasskeys();

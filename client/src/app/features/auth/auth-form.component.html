@@ -28,6 +28,18 @@
 
       <ng-container *ngTemplateOutlet="googleTpl"></ng-container>
 
+      <!-- UniAuth: the Google account picked is not the one this CycleUni account is linked to. -->
+      <div class="google-rebind" *ngIf="googleRebind as offer">
+        <p class="field-hint">{{ (offer.withPassword ? 'auth.googleRebindHint' : 'auth.googleRebindNoPassword') | t: { email: offer.email } }}</p>
+        <ng-container *ngIf="offer.withPassword">
+          <label for="rebind-password">{{ 'auth.passwordLabel' | t }}</label>
+          <ui-input inputId="rebind-password" type="password" name="rebind-password" autocomplete="current-password" [ariaDescribedby]="messageId" [(ngModel)]="rebindPassword" (keyup.enter)="onRebind()"></ui-input>
+          <ui-button variant="outline" block (onClick)="onRebind()" [disabled]="rebinding || !rebindPassword">
+            {{ (rebinding ? 'auth.loggingIn' : 'auth.googleRebindConfirm') | t }}
+          </ui-button>
+        </ng-container>
+      </div>
+
       <div class="auth-toggle">
         {{ 'auth.noAccount' | t }}<a regionLink="/register" [queryParams]="linkQueryParams">{{ 'auth.clickToRegister' | t }}</a>
       </div>
