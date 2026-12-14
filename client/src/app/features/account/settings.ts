@@ -18,6 +18,7 @@ import { MetadataService } from '../../core/services/metadata.service';
 import { SchoolOption } from '../../core/services/school-state.service';
 import { isSameRegion } from '../../core/region-path';
 import { parseApiError, translateApiError } from '../../core/api-error.util';
+import { httpsUrl } from '../../core/https-url.util';
 import { LIMITS } from '../../core/limits';
 import { clearSensitiveParams } from '../../core/sensitive-url';
 
@@ -59,6 +60,10 @@ export class SettingsComponent implements OnInit {
   isLoading = false;
   profileLoaded = false;
   profileLoadFailed = false;
+  /** With UniAuth: the CycleUni account centre, where the name, sign-in e-mail, password and deletion are managed. */
+  accountCenterUrl = '';
+  /** UniAuth: the name, sign-in e-mail, password and deletion live in the CycleUni account. */
+  accountManaged = false;
   settingsIsError = false;
   isGoogleLinked = false;
   avatarUrl = '';
@@ -175,6 +180,14 @@ export class SettingsComponent implements OnInit {
 
   ngOnInit() {
     this.loadProfile();
+    this.authStore.getAuthConfig().subscribe({
+      next: (config) => {
+        this.accountCenterUrl = httpsUrl(config?.account_center_url);
+        this.accountManaged = config?.account_managed === true || !!this.accountCenterUrl;
+        this.cdr.markForCheck();
+      },
+      error: () => {},
+    });
     this.loadSchoolsMetadata();
     if (this.supportsPasskeys) {
       this.loadPasskeys();

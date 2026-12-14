@@ -110,6 +110,8 @@
     "DEFAULT_REGION": "TW",
     // "local" = UniBooks' own accounts (today); "uniauth" = sign in through UniAuth (the uniauth Worker must be deployed).
     "AUTH_BACKEND": "local",
+    // With "uniauth": the CycleUni account centre, where the app sends people to register or change their account.
+    "ACCOUNT_CENTER_URL": "",
     "SITE_ORIGIN": "https://unibooks.app",
     "CF_ACCOUNT_ID": "b74f839e7706a8d8e249168846802c14",
     "R2_PUBLIC_URL": "https://assets.unibooks.app",

@@ -238,6 +238,7 @@ describe('SettingsComponent', () => {
       (component as any).authStore = {
         supportsPasskeys: () => true,
         updateUser: vi.fn(),
+        getAuthConfig: () => of({}),
       };
       (component as any).accountService = {
         listPasskeys: vi.fn().mockReturnValue(of(mockList)),
@@ -293,6 +294,7 @@ describe('SettingsComponent', () => {
       (comp as any).authStore = {
         supportsPasskeys: () => true,
         updateUser: vi.fn(),
+        getAuthConfig: () => of({}),
       };
       (comp as any).accountService = {
         listPasskeys: vi.fn().mockReturnValue(of(mockList)),
@@ -327,6 +329,49 @@ describe('SettingsComponent', () => {
       fixture.detectChanges();
       expect(items[0].querySelector('picture')).toBeNull();
       expect(items[0].querySelector('.passkey-icon-fallback')).not.toBeNull();
+    });
+  });
+
+  describe('with the CycleUni account centre (UniAuth)', () => {
+    function render(config: Record<string, unknown>) {
+      const fixture = TestBed.createComponent(SettingsComponent);
+      const comp = fixture.componentInstance;
+      (comp as any).authStore = { supportsPasskeys: () => false, updateUser: vi.fn(), getAuthConfig: () => of(config) };
+      (comp as any).accountService = { getMyProfile: () => of({ email: 'a@example.com', has_password: true }) };
+      (comp as any).metadataService = { getMetadata: () => of({}) };
+      comp.ngOnInit();
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    it('sends name, e-mail, password and deletion to the account centre', () => {
+      const page = render({ account_managed: true, account_center_url: 'https://account.example.com/' });
+      const link = page.querySelector<HTMLAnchorElement>('a.account-center-link');
+      expect(link?.href).toBe('https://account.example.com/');
+      expect(link?.target).toBe('_blank');
+      expect(page.querySelector('input[type="email"]')).toBeNull();
+      expect(page.querySelector('input[type="password"]')).toBeNull();
+      expect(page.textContent).not.toContain(en['acct.deleteAccountBtn']);
+    });
+
+    it('links only to an https account centre', () => {
+      const page = render({ account_managed: true, account_center_url: 'javascript:alert(1)' });
+      expect(page.querySelector('a.account-center-link')).toBeNull();
+      expect(page.querySelector('input[type="email"]')).toBeNull();
+    });
+
+    it('managed by UniAuth with no centre configured: the local forms are still hidden', () => {
+      const page = render({ account_managed: true, account_center_url: '' });
+      expect(page.querySelector('a.account-center-link')).toBeNull();
+      expect(page.querySelector('input[type="email"]')).toBeNull();
+      expect(page.textContent).toContain(en['acct.accountCenterDesc']);
+    });
+
+    it('without one, the local forms stay', () => {
+      const page = render({});
+      expect(page.querySelector('a.account-center-link')).toBeNull();
+      expect(page.querySelector('input[type="email"]')).not.toBeNull();
+      expect(page.textContent).toContain(en['acct.deleteAccountBtn']);
     });
   });
 });

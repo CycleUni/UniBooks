@@ -19,6 +19,7 @@ import { RegionService } from '../../core/region.service';
 import { TurnstileService } from '../../core/services/turnstile.service';
 import { isEventPath } from '../../core/event-path';
 import { LIMITS } from '../../core/limits';
+import { httpsUrl } from '../../core/https-url.util';
 
 /** The container Google's SDK renders its button into. A DOM id rather than a
  *  ViewChild because the SDK takes an element and writes an iframe into it —
@@ -175,6 +176,41 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.googleAuth.buttonFailed();
   }
 
+  /** UniAuth: the Google account picked is not the one linked to the CycleUni account (null: nothing to relink). */
+  get googleRebind() {
+    return this.googleAuth.rebind();
+  }
+  rebindPassword = '';
+  rebinding = false;
+
+  /** UniAuth: registering and resetting a password happen on the CycleUni account centre ('' = in this app). */
+  accountCenterUrl = '';
+  registerUrl = '';
+  passwordResetUrl = '';
+
+  /** Relink the Google account just picked, proving the CycleUni account with its password; signs in on success. */
+  onRebind() {
+    if (this.rebinding || !this.rebindPassword) return;
+    this.rebinding = true;
+    this.clientAuthError = '';
+    this.lastAuthError = null;
+    this.lastAuthAction = 'login';
+    this.googleAuth.confirmRebind(this.rebindPassword).subscribe({
+      next: () => {
+        this.rebinding = false;
+        this.rebindPassword = '';
+        this.authIsError = false;
+        this.cdr.markForCheck();
+      },
+      error: (err) => {
+        this.rebinding = false;
+        this.lastAuthError = err;
+        this.authIsError = true;
+        this.cdr.markForCheck();
+      },
+    });
+  }
+
   get googleSigningIn(): boolean {
     return this.googleAuth.signingIn();
   }
@@ -276,6 +312,15 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
   // so a handoff left in history.state would be read on the register page too.
   ngOnInit() {
     this.applyRegisterHandoff();
+    this.auth.getAuthConfig().subscribe({
+      next: (config) => {
+        this.accountCenterUrl = httpsUrl(config?.account_center_url);
+        this.registerUrl = httpsUrl(config?.register_url);
+        this.passwordResetUrl = httpsUrl(config?.password_reset_url);
+        this.cdr.markForCheck();
+      },
+      error: () => {},
+    });
     if (this.mode === 'login') {
       void this.initConditionalPasskey();
     }

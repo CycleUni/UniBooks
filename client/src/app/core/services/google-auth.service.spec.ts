@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { PLATFORM_ID, signal } from '@angular/core';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { GoogleAuthService } from './google-auth.service';
 import { AuthStore } from '../auth.store';
 import { I18nService } from '../i18n.service';
@@ -24,7 +24,7 @@ describe('GoogleAuthService sign-in state', () => {
         { provide: PLATFORM_ID, useValue: 'browser' },
         {
           provide: AuthStore,
-          useValue: { isAuthenticated, loginWithGoogle: vi.fn(() => reply), getAuthConfig: () => of({}) },
+          useValue: { isAuthenticated, loginWithGoogle: vi.fn(() => reply), rebindGoogle: vi.fn(() => reply), getAuthConfig: () => of({}) },
         },
         { provide: I18nService, useValue: { t: (k: string) => k, tOrNull: () => null, lang: signal('zh-TW') } },
         { provide: ThemeService, useValue: { resolved: signal('light') } },
@@ -65,6 +65,53 @@ describe('GoogleAuthService sign-in state', () => {
     reply.error({ status: 403 });
     expect(service.signingIn()).toBe(false);
     expect(toast.error).toHaveBeenCalled();
+  });
+
+  describe('a Google account that no longer matches the CycleUni account', () => {
+    const mismatch = (extra: Record<string, unknown>) => ({
+      status: 409,
+      error: { error: { code: 'auth.errGoogleAccountMismatch', ...extra } },
+    });
+
+    it('offers to relink it with the account password', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-1', email: 'a***@example.com', methods: ['password'] }));
+      expect(service.rebind()).toEqual({ token: 'rt-1', email: 'a***@example.com', withPassword: true });
+
+      const store = TestBed.inject(AuthStore) as any;
+      const relink = new Subject<unknown>();
+      store.rebindGoogle.mockReturnValue(relink);
+      service.confirmRebind('pw').subscribe();
+      expect(store.rebindGoogle).toHaveBeenCalledWith('rt-1', 'pw');
+      relink.next({});
+      expect(service.rebind()).toBeNull();
+    });
+
+    it('an account without a password can only be relinked in the account centre', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-2', email: 'b***@example.com', methods: ['google'] }));
+      expect(service.rebind()).toEqual({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+    });
+
+    it('an expired relink drops the offer; so does signing in another way', () => {
+      signIn();
+      reply.error(mismatch({ rebindToken: 'rt-3', email: 'c***@example.com', methods: ['password'] }));
+      const store = TestBed.inject(AuthStore) as any;
+      store.rebindGoogle.mockReturnValue(throwError(() => ({ status: 400, error: { error: { code: 'auth.errRebindTokenInvalid' } } })));
+      service.confirmRebind('pw').subscribe({ error: () => {} });
+      expect(service.rebind()).toBeNull();
+
+      service.rebind.set({ token: 'rt-4', email: 'd***@example.com', withPassword: true });
+      isAuthenticated.set(true);
+      TestBed.tick();
+      expect(service.rebind()).toBeNull();
+    });
+
+    it('other failures leave no relink offer', () => {
+      signIn();
+      reply.error({ status: 401, error: { error: { code: 'auth.errIdTokenInvalid' } } });
+      expect(service.rebind()).toBeNull();
+    });
   });
 
   it('stops signing in when a reply signs no one in', () => {

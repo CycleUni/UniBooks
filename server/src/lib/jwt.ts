@@ -26,6 +26,10 @@ export interface RefreshTokenPayload {
   jti: string;
   family_id: string;
   auth_time?: number;
+  /** With UniAuth: the CycleUni account's token version when the chain was last checked; a newer one ends the chain. */
+  uav?: number;
+  /** With UniAuth: when that check last succeeded, in epoch seconds (none yet: the sign-in, `auth_time`). */
+  uac?: number;
 }
 
 export interface ChatTokenPayload {

@@ -54,9 +54,18 @@ describe('AuthFormComponent', () => {
       supportsPasskeys: vi.fn().mockReturnValue(false),
       passkeyLogin: vi.fn().mockReturnValue(of({})),
       cancelPasskey: vi.fn(),
+      getAuthConfig: vi.fn().mockReturnValue(of({})),
     };
     mockTurnstile = { siteKey: '', render: vi.fn().mockResolvedValue('w1'), reset: vi.fn(), remove: vi.fn() };
-    mockGoogle = { renderButton: vi.fn(), buttonReady: signal(true), buttonFailed: signal(false), opening: signal(false), signingIn: signal(false) };
+    mockGoogle = {
+      renderButton: vi.fn(),
+      buttonReady: signal(true),
+      buttonFailed: signal(false),
+      opening: signal(false),
+      signingIn: signal(false),
+      rebind: signal(null),
+      confirmRebind: vi.fn().mockReturnValue(of({})),
+    };
     mockRouter = {
       navigate: vi.fn().mockResolvedValue(true),
       navigateByUrl: vi.fn().mockResolvedValue(true),
@@ -118,6 +127,74 @@ describe('AuthFormComponent', () => {
     build('register');
     await new Promise(r => setTimeout(r, 0));
     expect(mockGoogle.renderButton).toHaveBeenCalledWith('google-btn');
+  });
+
+  // UniAuth: the Google account picked is not the one linked to the CycleUni account.
+  describe('relinking a Google account', () => {
+    const q = (sel: string) => fixture.nativeElement.querySelector(sel);
+
+    it('asks for the account password and relinks with it', () => {
+      mockGoogle.rebind.set({ token: 'rt-1', email: 'a***@example.com', withPassword: true });
+      build('login');
+      expect(q('.google-rebind').textContent).toContain('a***@example.com');
+      component.rebindPassword = 'pw';
+      component.onRebind();
+      expect(mockGoogle.confirmRebind).toHaveBeenCalledWith('pw');
+    });
+
+    it('shows why a relink failed', () => {
+      mockGoogle.rebind.set({ token: 'rt-1', email: 'a***@example.com', withPassword: true });
+      mockGoogle.confirmRebind.mockReturnValue(throwError(() => ({ status: 401, error: { error: { code: 'auth.errInvalidCredentials' } } })));
+      build('login');
+      component.rebindPassword = 'wrong';
+      component.onRebind();
+      fixture.detectChanges();
+      expect(component.authMessage).toBe('信箱或密碼錯誤');
+    });
+
+    it('an account without a password is pointed elsewhere, with no password field', () => {
+      mockGoogle.rebind.set({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+      build('login');
+      expect(q('.google-rebind')).toBeTruthy();
+      expect(q('.google-rebind input')).toBeNull();
+    });
+
+    it('nothing to relink: nothing shown', () => {
+      build('login');
+      expect(q('.google-rebind')).toBeNull();
+    });
+
+    it('an account without a password gets the account centre link', () => {
+      mockAuth.getAuthConfig.mockReturnValue(of({ account_center_url: 'https://account.example.com/' }));
+      mockGoogle.rebind.set({ token: 'rt-2', email: 'b***@example.com', withPassword: false });
+      build('login');
+      expect(q('.google-rebind a')?.getAttribute('href')).toBe('https://account.example.com/');
+    });
+  });
+
+  // UniAuth: registering and resetting a password happen on the account centre's pages.
+  describe('with the CycleUni account centre', () => {
+    const q = (sel: string) => fixture.nativeElement.querySelector(sel);
+
+    it('the register and forgot-password links lead there', () => {
+      mockAuth.getAuthConfig.mockReturnValue(
+        of({
+          account_center_url: 'https://account.example.com/',
+          register_url: 'https://account.example.com/register',
+          password_reset_url: 'https://account.example.com/forgot-password',
+        }),
+      );
+      build('login');
+      expect(q('a.forgot-password-link')?.getAttribute('href')).toBe('https://account.example.com/forgot-password');
+      expect(q('.auth-toggle a')?.getAttribute('href')).toBe('https://account.example.com/register');
+      expect(q('.auth-toggle a')?.getAttribute('target')).toBe('_blank');
+    });
+
+    it('without one, they stay in the app', () => {
+      build('login');
+      expect(q('a.forgot-password-link')?.getAttribute('target')).toBeNull();
+      expect(q('.auth-toggle a')?.getAttribute('target')).toBeNull();
+    });
   });
 
   // Google draws the button itself, so nothing on the page used to answer

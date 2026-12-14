@@ -334,7 +334,7 @@ export async function verifyPasskeyLogin(c: C) {
  * for an account with passkey two-step on: no session yet, only a challenge
  * limited to this user's own passkeys. Returns null when two-step is off.
  */
-export async function beginSecondFactor(c: C, user: User) {
+export async function beginSecondFactor(c: C, user: User, uav?: number) {
   if (!user.passkey2fa) return null;
   const db = createDb(c.env.DB);
   const own = await db.select({ id: passkeys.id, transports: passkeys.transports }).from(passkeys).where(eq(passkeys.userId, user.id));
@@ -351,7 +351,7 @@ export async function beginSecondFactor(c: C, user: User) {
     })),
   });
   const challengeId = crypto.randomUUID();
-  const record: ChallengeRecord = { challenge: options.challenge, type: 'mfa', userId: user.id };
+  const record: ChallengeRecord = { challenge: options.challenge, type: 'mfa', userId: user.id, ...(uav === undefined ? {} : { uav }) };
   await challengeStore(c.env, challengeId).put(record, CHALLENGE_TTL_SECONDS);
   return c.json({ code: 'auth.passkeyRequired', challenge_id: challengeId, options });
 }
@@ -426,7 +426,7 @@ export async function verifySecondFactor(c: C) {
     .run();
 
   await touchLastLogin(c.env, user.id);
-  setSession(c, await issueTokens(c.env, user.id));
+  setSession(c, await issueTokens(c.env, user.id, record.uav));
   return c.json({ code: 'auth.loginSuccess', user_id: user.id });
 }
 
