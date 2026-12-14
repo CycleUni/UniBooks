@@ -28,13 +28,12 @@ export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
   const email = au.email.trim().toLowerCase();
   const existing = await getUser(env, au.id);
   if (existing) {
-    if (existing.email.toLowerCase() !== email || existing.name !== au.displayName) {
-      try {
-        await db.update(users).set({ email, name: au.displayName, updatedAt: nowIso() }).where(eq(users.id, au.id)).run();
-      } catch (e) {
-        if (!isUniqueViolation(e)) throw e;
-        apiError(409, 'auth.errAccountMergePending');
-      }
+    if (existing.email.toLowerCase() === email && existing.name === au.displayName) return existing;
+    try {
+      await db.update(users).set({ email, name: au.displayName, updatedAt: nowIso() }).where(eq(users.id, au.id)).run();
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      apiError(409, 'auth.errAccountMergePending');
     }
     return (await getUser(env, au.id)) ?? existing;
   }
@@ -68,7 +67,8 @@ export async function mirrorUser(env: Env, au: UniAuthUser): Promise<User> {
 /**
  * The refresh-time check (tokens.ts StandingCheck): a locked CycleUni account is 403 auth.errAccountDisabled, a
  * deleted or unknown one 401 auth.errTokenRevoked; otherwise its token version. UniAuth unreachable or refusing the
- * call: undefined, and the refresh goes on (an outage there does not sign everyone out here).
+ * call: undefined, and the refresh goes on for STANDING_GRACE_SECONDS after the chain's last successful check (an
+ * outage there does not sign everyone out here at once).
  */
 export async function uniauthStanding(env: Env, userId: string): Promise<number | undefined> {
   let r: UniAuthResult<UniAuthSessionCheck>;

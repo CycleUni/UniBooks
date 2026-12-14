@@ -19,6 +19,7 @@ import { RegionService } from '../../core/region.service';
 import { TurnstileService } from '../../core/services/turnstile.service';
 import { isEventPath } from '../../core/event-path';
 import { LIMITS } from '../../core/limits';
+import { httpsUrl } from '../../core/https-url.util';
 
 /** The container Google's SDK renders its button into. A DOM id rather than a
  *  ViewChild because the SDK takes an element and writes an iframe into it —
@@ -313,10 +314,9 @@ export class AuthFormComponent implements OnInit, AfterViewInit, OnDestroy {
     this.applyRegisterHandoff();
     this.auth.getAuthConfig().subscribe({
       next: (config) => {
-        const url = (v: unknown) => (typeof v === 'string' && /^https:\/\//.test(v) ? v : '');
-        this.accountCenterUrl = url(config?.account_center_url);
-        this.registerUrl = url(config?.register_url);
-        this.passwordResetUrl = url(config?.password_reset_url);
+        this.accountCenterUrl = httpsUrl(config?.account_center_url);
+        this.registerUrl = httpsUrl(config?.register_url);
+        this.passwordResetUrl = httpsUrl(config?.password_reset_url);
         this.cdr.markForCheck();
       },
       error: () => {},

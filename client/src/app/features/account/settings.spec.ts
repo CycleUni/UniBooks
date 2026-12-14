@@ -354,6 +354,12 @@ describe('SettingsComponent', () => {
       expect(page.textContent).not.toContain(en['acct.deleteAccountBtn']);
     });
 
+    it('links only to an https account centre', () => {
+      const page = render({ account_managed: true, account_center_url: 'javascript:alert(1)' });
+      expect(page.querySelector('a.account-center-link')).toBeNull();
+      expect(page.querySelector('input[type="email"]')).toBeNull();
+    });
+
     it('managed by UniAuth with no centre configured: the local forms are still hidden', () => {
       const page = render({ account_managed: true, account_center_url: '' });
       expect(page.querySelector('a.account-center-link')).toBeNull();

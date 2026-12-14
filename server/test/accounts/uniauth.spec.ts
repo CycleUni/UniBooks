@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../../src/index';
 import type { UniAuthRpc, UniAuthUser } from '../../src/lib/uniauth';
 import { webauthnVerifier } from '../../src/services/accounts/passkeys';
@@ -252,6 +252,13 @@ describe('AUTH_BACKEND=uniauth: the account itself lives in the account centre',
     ).json();
     expect(local).toMatchObject({ account_managed: false, account_center_url: '', register_url: '', password_reset_url: '' });
   });
+
+  it('GET /auth/config names only an https account centre', async () => {
+    for (const ACCOUNT_CENTER_URL of ['javascript:alert(1)//', 'http://account.example.com/']) {
+      const res = await send('/api/v1/auth/config', {}, { ...signedInEnv(au()), ACCOUNT_CENTER_URL });
+      expect(await res.json()).toMatchObject({ account_managed: true, account_center_url: '', register_url: '', password_reset_url: '' });
+    }
+  });
 });
 
 describe('AUTH_BACKEND=uniauth: a refresh asks UniAuth whether the session still stands', () => {
@@ -414,6 +421,45 @@ describe('AUTH_BACKEND=uniauth: a refresh asks UniAuth whether the session still
       AUTH: { ...e.AUTH, checkSession: vi.fn().mockRejectedValue(new Error('unreachable')) } as unknown as UniAuthRpc,
     };
     expect((await refresh(down, s.refresh)).status).toBe(200);
+  });
+
+  describe('an outage is carried for STANDING_GRACE_SECONDS after the last successful check, no longer', () => {
+    const HOUR = 60 * 60 * 1000;
+    afterEach(() => vi.useRealTimers());
+    const down = (e: typeof env) => ({
+      ...e,
+      AUTH: { ...e.AUTH, checkSession: vi.fn().mockRejectedValue(new Error('unreachable')) } as unknown as UniAuthRpc,
+    });
+    const at = (t: number) => vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(t);
+
+    it('within the grace the refresh goes on; beyond it, 401 auth.errTokenRevoked and the chain is gone', async () => {
+      await seedReference();
+      const t0 = Date.now();
+      const e = signedInEnv(au({ id: 'ua-rf-g1', email: 'rfg1@example.com' }));
+      at(t0);
+      const s = await signIn(e, 'rfg1@example.com');
+      at(t0 + 5 * HOUR);
+      const within = await refresh(down(e), s.refresh);
+      expect(within.status).toBe(200);
+      at(t0 + 7 * HOUR);
+      const beyond = await refresh(down(e), sessionOf(within).refresh);
+      expect(beyond.status).toBe(401);
+      expect(await beyond.json()).toEqual({ error: { code: 'auth.errTokenRevoked' } });
+      expect((await refresh(e, sessionOf(within).refresh)).status).toBe(401);
+    });
+
+    it('a successful check resets the clock', async () => {
+      await seedReference();
+      const t0 = Date.now();
+      const e = signedInEnv(au({ id: 'ua-rf-g2', email: 'rfg2@example.com' }));
+      at(t0);
+      const s = await signIn(e, 'rfg2@example.com');
+      at(t0 + 5 * HOUR);
+      const checked = await refresh(e, s.refresh);
+      expect(checked.status).toBe(200);
+      at(t0 + 10 * HOUR);
+      expect((await refresh(down(e), sessionOf(checked).refresh)).status).toBe(200);
+    });
   });
 
   it('local accounts do not call UniAuth on refresh', async () => {

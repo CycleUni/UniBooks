@@ -62,11 +62,8 @@ describe('codes UniAuth answers (AUTH_BACKEND=uniauth)', () => {
   // sentence in every language, or a refused sign-in shows the generic one.
   const source = path.join(process.cwd(), '..', 'server', 'src', 'lib', 'uniauth.ts');
 
-  it('are translated in en, zh-TW and zh-HK', (ctx) => {
-    if (!fs.existsSync(source)) {
-      ctx.skip();
-      return;
-    }
+  it('are translated in en, zh-TW and zh-HK', () => {
+    expect(fs.existsSync(source), source).toBe(true);
     const block = /UNIAUTH_ERROR_CODES = \[([\s\S]*?)\]/.exec(fs.readFileSync(source, 'utf-8'))?.[1] ?? '';
     const codes = [...block.matchAll(/'([a-z]+\.[A-Za-z]+)'/g)].map(m => m[1]);
     expect(codes).toContain('auth.errGoogleAccountMismatch');

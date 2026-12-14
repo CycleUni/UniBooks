@@ -774,13 +774,18 @@ export class AuthStore {
   /** `challenge`: a Turnstile token, when the server asked for one. */
   login(email: string, password: string, challenge?: string): Observable<any> {
     const body = challenge ? { email, password, cf_turnstile_response: challenge } : { email, password };
-    return this.http.post<any>('/auth/login', body).pipe(
+    return this.signIn('/auth/login', body, 'Password');
+  }
+
+  /** A first-step sign-in: the passkey second step when the account asks for it, then the session starts. */
+  private signIn(path: string, body: unknown, method: 'Password' | 'Google'): Observable<any> {
+    return this.http.post<any>(path, body).pipe(
       switchMap(response => this.withSecondStep(response)),
       tap(response => {
         if (isLoginSuccess(response)) {
           this.signInPending = true;
           this.markSignedIn();
-          this.ga.trackLogin('Password');
+          this.ga.trackLogin(method);
         }
       })
     );
@@ -809,16 +814,7 @@ export class AuthStore {
   }
 
   loginWithGoogle(credential: string): Observable<any> {
-    return this.http.post<any>('/auth/google', { credential }).pipe(
-      switchMap(response => this.withSecondStep(response)),
-      tap(response => {
-        if (isLoginSuccess(response)) {
-          this.signInPending = true;
-          this.markSignedIn();
-          this.ga.trackLogin('Google');
-        }
-      })
-    );
+    return this.signIn('/auth/google', { credential }, 'Google');
   }
 
   /**
@@ -826,16 +822,7 @@ export class AuthStore {
    * auth.errGoogleAccountMismatch with a short-lived rebind token; the account's password relinks it and signs in.
    */
   rebindGoogle(rebindToken: string, password: string): Observable<any> {
-    return this.http.post<any>('/auth/google/rebind', { rebind_token: rebindToken, password }).pipe(
-      switchMap(response => this.withSecondStep(response)),
-      tap(response => {
-        if (isLoginSuccess(response)) {
-          this.signInPending = true;
-          this.markSignedIn();
-          this.ga.trackLogin('Google');
-        }
-      })
-    );
+    return this.signIn('/auth/google/rebind', { rebind_token: rebindToken, password }, 'Google');
   }
 
   /**

@@ -22,6 +22,8 @@ import { nowIso } from '../../lib/time';
 
 export const REFRESH_LIFETIME_SECONDS = 14 * 24 * 60 * 60;
 export const ROTATION_GRACE_SECONDS = 60;
+/** UniAuth unreachable at refresh: the chain goes on this long after its last successful check (docs/02-rpc-api.md CHECK_GRACE). */
+export const STANDING_GRACE_SECONDS = 6 * 60 * 60;
 
 export interface TokenPair {
   access: string;
@@ -60,10 +62,11 @@ async function mintPair(
   family: string | null,
   authTime: number,
   uav?: number,
+  uac?: number,
 ): Promise<{ jti: string; family: string; pair: TokenPair }> {
   const jti = newHexId();
   const familyId = family ?? jti;
-  const version = uav === undefined ? {} : { uav };
+  const version = { ...(uav === undefined ? {} : { uav }), ...(uac === undefined ? {} : { uac }) };
   const [access, refresh] = await Promise.all([
     signToken('access', { user_id: userId, auth_time: authTime }, env),
     signToken('refresh', { user_id: userId, jti, family_id: familyId, auth_time: authTime, ...version }, env),
@@ -176,11 +179,11 @@ export type StandingCheck = (userId: string) => Promise<number | undefined>;
 
 /**
  * POST /auth/refresh/. Throws the API error to
- * answer; returns the pair otherwise. With `standing`, a refused account or a token version newer than the
- * chain's ends the chain.
+ * answer; returns the pair otherwise. With `standing`, a refused account, a token version newer than the
+ * chain's, or no successful check for STANDING_GRACE_SECONDS ends the chain.
  */
 export async function rotateRefreshToken(env: Env, raw: string, standing?: StandingCheck): Promise<TokenPair> {
-  let claims: { jti: string; user_id: string; auth_time?: number; uav?: number };
+  let claims: { jti: string; user_id: string; auth_time?: number; uav?: number; uac?: number };
   try {
     claims = await verifyToken('refresh', raw, env);
   } catch (e) {
@@ -222,6 +225,7 @@ export async function rotateRefreshToken(env: Env, raw: string, standing?: Stand
   // recorded (no uav) starts carrying it.
   const family = row.family_id || row.jti;
   let uav = typeof claims.uav === 'number' ? claims.uav : undefined;
+  let uac = typeof claims.uac === 'number' ? claims.uac : undefined;
   if (standing) {
     let version: number | undefined;
     try {
@@ -230,17 +234,20 @@ export async function rotateRefreshToken(env: Env, raw: string, standing?: Stand
       await revokeFamily(env, family, userId);
       throw e;
     }
-    if (version !== undefined && uav !== undefined && version > uav) {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const stale = version === undefined && nowSeconds - (uac ?? claims.auth_time ?? 0) > STANDING_GRACE_SECONDS;
+    if (stale || (version !== undefined && uav !== undefined && version > uav)) {
       await revokeFamily(env, family, userId);
       apiError(401, 'auth.errTokenRevoked');
     }
+    if (version !== undefined) uac = nowSeconds;
     uav = version ?? uav;
   }
 
   // Record the new pair and retire the old token in one transaction; the
   // retirement is conditional, so of two concurrent rotations exactly one wins.
   // A refresh is not a sign-in: the new pair keeps the chain's sign-in time.
-  const minted = await mintPair(env, userId, family, claims.auth_time ?? 0, uav);
+  const minted = await mintPair(env, userId, family, claims.auth_time ?? 0, uav, uac);
   const [, retired] = await strict(() =>
     db.batch([
       insertStatement(db, minted.jti, userId, minted.family),

@@ -1217,7 +1217,8 @@ accountRoutes.get('/config', (c) => {
   // With UniAuth the account itself (registration, password, name, e-mail, deletion) is the CycleUni account's: the app
   // hides those forms and sends people to the account centre and its pages.
   const managed = uniauthEnabled(c.env);
-  const center = managed ? (c.env.ACCOUNT_CENTER_URL?.trim() ?? '') : '';
+  const configured = managed ? (c.env.ACCOUNT_CENTER_URL?.trim() ?? '') : '';
+  const center = configured.startsWith('https://') ? configured : ''; // the app links to it
   const base = center.replace(/\/+$/, '');
   return c.json({
     google_client_id: c.env.GOOGLE_CLIENT_ID ?? '',

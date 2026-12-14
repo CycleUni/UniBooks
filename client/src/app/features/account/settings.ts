@@ -18,6 +18,7 @@ import { MetadataService } from '../../core/services/metadata.service';
 import { SchoolOption } from '../../core/services/school-state.service';
 import { isSameRegion } from '../../core/region-path';
 import { parseApiError, translateApiError } from '../../core/api-error.util';
+import { httpsUrl } from '../../core/https-url.util';
 import { LIMITS } from '../../core/limits';
 import { clearSensitiveParams } from '../../core/sensitive-url';
 
@@ -181,7 +182,7 @@ export class SettingsComponent implements OnInit {
     this.loadProfile();
     this.authStore.getAuthConfig().subscribe({
       next: (config) => {
-        this.accountCenterUrl = typeof config?.account_center_url === 'string' ? config.account_center_url : '';
+        this.accountCenterUrl = httpsUrl(config?.account_center_url);
         this.accountManaged = config?.account_managed === true || !!this.accountCenterUrl;
         this.cdr.markForCheck();
       },
