@@ -20,8 +20,9 @@ import { RegionService } from '../region.service';
  * `data-clarity-mask="True"`. Inputs are masked by Clarity itself.
  * Only production builds carry the project id (scripts/set-env.js).
  *
- * GoogleAnalyticsService forwards its events, user id and user properties
- * here, so replays can be filtered by the same funnel steps GA reports.
+ * GoogleAnalyticsService forwards its events and user properties here, so
+ * replays can be filtered by the same funnel steps GA reports. The user id
+ * comes the same way, but GA itself never gets it.
  */
 @Injectable({
   providedIn: 'root',

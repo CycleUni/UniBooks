@@ -5,7 +5,7 @@ import { filter } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { RegionService } from '../region.service';
 import { whenPageSettled } from '../page-settled';
-import { redactSensitiveUrl } from '../sensitive-url';
+import { redactForAnalytics } from '../sensitive-url';
 import { ClarityService } from './clarity.service';
 
 const GA_GATEWAY_PATH = '/metrics';
@@ -13,6 +13,11 @@ const GA_GATEWAY_PATH = '/metrics';
 /** Steps whose replays Clarity keeps however it samples: the funnel's money end. */
 const CLARITY_UPGRADE_EVENTS = new Set(['begin_checkout', 'place_order', 'publish_listing', 'cancel_order', 'purchase']);
 
+/**
+ * GA4 usage statistics. The privacy policy says they are not tied to accounts,
+ * so nothing sent here may name one: no user, order or conversation id, neither
+ * in an event nor in a page address (redactForAnalytics).
+ */
 @Injectable({
   providedIn: 'root'
 })
@@ -25,7 +30,6 @@ export class GoogleAnalyticsService {
   private appRef = inject(ApplicationRef);
   private clarity = inject(ClarityService);
   private initialized = false;
-  private gaId: string | null = null;
 
   constructor() {
     this.init();
@@ -36,8 +40,6 @@ export class GoogleAnalyticsService {
     if (!gaId || !isPlatformBrowser(this.platformId) || this.initialized) {
       return;
     }
-
-    this.gaId = gaId;
 
     // The Google tag gateway already adds the tag to every page (its
     // /metrics/ script, at page start), and it reads the dataLayer below.
@@ -67,6 +69,7 @@ export class GoogleAnalyticsService {
     // Disable automatic page view so we can track SPA route changes manually
     gtag('config', gaId, {
       send_page_view: false,
+      ...this.pageAddress(),
       // /g/s/collect is the advertising-features hit; it goes to Google
       // directly, bypassing the gateway. UniBooks runs no ads.
       allow_google_signals: false,
@@ -81,14 +84,23 @@ export class GoogleAnalyticsService {
     this.router.events.pipe(
       filter(event => event instanceof NavigationEnd)
     ).subscribe((event: any) => {
-      // Both redacted: gtag reports page_location (the full address) with
-      // every page view, so the reset and email-change links' tokens reached
-      // GA even though page_path was the only thing set here.
       gtag('config', gaId, {
-        page_path: redactSensitiveUrl(event.urlAfterRedirects),
-        page_location: redactSensitiveUrl(window.location.href),
+        page_path: redactForAnalytics(event.urlAfterRedirects),
+        ...this.pageAddress(),
       });
     });
+  }
+
+  /**
+   * Where the visitor is and came from, redacted. gtag reports both in full
+   * with every hit unless told otherwise; the referrer is one of our own pages
+   * after a reload or in a new tab.
+   */
+  private pageAddress(): { page_location: string; page_referrer: string } {
+    return {
+      page_location: redactForAnalytics(window.location.href),
+      page_referrer: redactForAnalytics(document.referrer),
+    };
   }
 
   /**
@@ -242,10 +254,9 @@ export class GoogleAnalyticsService {
    * An order request sent to the seller. Not GA's `purchase`: most requests
    * are still to be accepted and met, and some never are.
    */
-  public trackPlaceOrder(order: { id?: string | null; listing?: string | number | null; listing_title?: string; total_amount?: number | null; currency?: string | null }): void {
+  public trackPlaceOrder(order: { listing?: string | number | null; listing_title?: string; total_amount?: number | null; currency?: string | null }): void {
     const { value, currency } = this.money(order.total_amount, order.currency);
     this.trackEvent('place_order', {
-      order_id: order.id || '',
       currency,
       value,
       items: [this.orderItem(order)]
@@ -255,12 +266,12 @@ export class GoogleAnalyticsService {
   /**
    * GA4 standard `purchase`, sent when the buyer confirms receipt — the point
    * the admin statistics count a transaction — so GA revenue and the admin's
-   * sales total describe the same thing.
+   * sales total describe the same thing. No transaction_id: it would be the
+   * order's id, and an empty one makes GA take every purchase for the same one.
    */
-  public trackPurchase(order: { id?: string | null; listing?: string | number | null; listing_title?: string; total_amount?: number | null; currency?: string | null }): void {
+  public trackPurchase(order: { listing?: string | number | null; listing_title?: string; total_amount?: number | null; currency?: string | null }): void {
     const { value, currency } = this.money(order.total_amount, order.currency);
     this.trackEvent('purchase', {
-      transaction_id: order.id || '',
       currency,
       value,
       items: [this.orderItem(order)]
@@ -268,10 +279,8 @@ export class GoogleAnalyticsService {
   }
 
   /** Seller accepted, or handed the book over: the steps between request and purchase. */
-  public trackOrderStep(orderId: string | null | undefined, status: 'accepted' | 'handed_over'): void {
-    this.trackEvent(status === 'accepted' ? 'order_accepted' : 'order_handed_over', {
-      order_id: orderId || ''
-    });
+  public trackOrderStep(status: 'accepted' | 'handed_over'): void {
+    this.trackEvent(status === 'accepted' ? 'order_accepted' : 'order_handed_over');
   }
 
   /**
@@ -314,30 +323,22 @@ export class GoogleAnalyticsService {
   /**
    * Track chat message sent
    */
-  public trackSendMessage(conversationId?: string | number | null): void {
-    this.trackEvent('send_message', {
-      conversation_id: conversationId != null ? String(conversationId) : undefined
-    });
+  public trackSendMessage(): void {
+    this.trackEvent('send_message');
   }
 
   /**
    * Track order cancellation
    */
-  public trackCancelOrder(orderId?: string | number | null, reason?: string): void {
-    this.trackEvent('cancel_order', {
-      order_id: orderId != null ? String(orderId) : '',
-      cancel_reason: reason || ''
-    });
+  public trackCancelOrder(reason?: string): void {
+    this.trackEvent('cancel_order', { cancel_reason: reason || '' });
   }
 
   /**
    * Track review submission
    */
-  public trackSubmitReview(orderId?: string | number, rating?: number): void {
-    this.trackEvent('submit_review', {
-      order_id: orderId ? String(orderId) : undefined,
-      rating: rating ?? 0
-    });
+  public trackSubmitReview(rating?: number): void {
+    this.trackEvent('submit_review', { rating: rating ?? 0 });
   }
 
   /**
@@ -350,21 +351,15 @@ export class GoogleAnalyticsService {
   // ─── User Identity & Properties ────────────────────────────────────────────
 
   /**
-   * Set GA4 user_id for cross-device tracking and User Explorer reports.
-   * Call after login/profile load; pass null to clear on logout.
+   * Who is signed in, for Clarity only: the privacy policy names the user id
+   * among what it receives, and says GA's statistics are not tied to accounts.
+   * Call after login/profile load; pass null on logout.
    */
   public setUserId(userId: string | number | null): void {
     // Clarity has no way to forget an identified visitor; a signed-out
     // stretch of the session is told apart by the tag.
     if (userId != null) this.clarity.identify(String(userId));
     this.clarity.set('logged_in', userId != null ? 'true' : 'false');
-    if (!isPlatformBrowser(this.platformId) || !this.gaId || !(window as any).gtag) return;
-    if (userId != null) {
-      (window as any).gtag('config', this.gaId, { user_id: String(userId) });
-    } else {
-      // Clear user_id on logout
-      (window as any).gtag('config', this.gaId, { user_id: null });
-    }
   }
 
   /**

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { Component, signal } from '@angular/core';
+import { Router, provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 import { GoogleAnalyticsService } from './google-analytics.service';
 import { RegionService } from '../region.service';
@@ -10,6 +10,9 @@ import { environment } from '../../../environments/environment';
 
 const HKD = { code: 'HKD', symbol: 'HK$', decimal_places: 2, symbol_position: 'prefix' as const };
 const TWD = { code: 'TWD', symbol: 'NT$', decimal_places: 0, symbol_position: 'prefix' as const };
+
+@Component({ template: '' })
+class BlankPage {}
 
 describe('GoogleAnalyticsService', () => {
   let gtag: ReturnType<typeof vi.fn>;
@@ -22,7 +25,7 @@ describe('GoogleAnalyticsService', () => {
     clarity = { event: vi.fn(), set: vi.fn(), identify: vi.fn(), upgrade: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
-        provideRouter([]),
+        provideRouter([{ path: '**', component: BlankPage }]),
         { provide: ClarityService, useValue: clarity },
         {
           provide: RegionService,
@@ -52,7 +55,7 @@ describe('GoogleAnalyticsService', () => {
   it('forwards event names to Clarity, keeping the replays of funnel steps', () => {
     const ga = TestBed.inject(GoogleAnalyticsService);
     ga.trackSearch('calculus', 3);
-    ga.trackPlaceOrder({ id: 'o1', total_amount: 100, currency: 'HKD' });
+    ga.trackPlaceOrder({ total_amount: 100, currency: 'HKD' });
     expect(clarity.event.mock.calls).toEqual([['search'], ['place_order']]);
     expect(clarity.upgrade.mock.calls).toEqual([['place_order']]);
   });
@@ -68,10 +71,10 @@ describe('GoogleAnalyticsService', () => {
 
   it('sends money in major units of the order currency', () => {
     const ga = TestBed.inject(GoogleAnalyticsService);
-    ga.trackPurchase({ id: 'o1', listing: 'l1', listing_title: 'Calculus', total_amount: 12050, currency: 'HKD' });
-    ga.trackPurchase({ id: 'o2', listing: 'l2', total_amount: 300, currency: 'TWD' });
+    ga.trackPurchase({ listing: 'l1', listing_title: 'Calculus', total_amount: 12050, currency: 'HKD' });
+    ga.trackPurchase({ listing: 'l2', total_amount: 300, currency: 'TWD' });
     const [hk, tw] = events('purchase');
-    expect(hk).toMatchObject({ transaction_id: 'o1', currency: 'HKD', value: 120.5 });
+    expect(hk).toMatchObject({ currency: 'HKD', value: 120.5 });
     expect(hk['items'][0]).toMatchObject({ item_id: 'l1', item_name: 'Calculus', price: 120.5 });
     expect(tw).toMatchObject({ currency: 'TWD', value: 300 });
   });
@@ -82,17 +85,35 @@ describe('GoogleAnalyticsService', () => {
   });
 
   it('records an order request as place_order, not as a purchase', () => {
-    TestBed.inject(GoogleAnalyticsService).trackPlaceOrder({ id: 'o3', listing: 'l3', total_amount: 100, currency: 'TWD' });
+    TestBed.inject(GoogleAnalyticsService).trackPlaceOrder({ listing: 'l3', total_amount: 100, currency: 'TWD' });
     expect(events('purchase')).toEqual([]);
-    expect(events('place_order')[0]).toMatchObject({ order_id: 'o3', value: 100, currency: 'TWD', region: 'HK' });
+    expect(events('place_order')[0]).toMatchObject({ value: 100, currency: 'TWD', region: 'HK' });
   });
 
   it('names the order steps between request and purchase', () => {
     const ga = TestBed.inject(GoogleAnalyticsService);
-    ga.trackOrderStep('o4', 'accepted');
-    ga.trackOrderStep('o4', 'handed_over');
+    ga.trackOrderStep('accepted');
+    ga.trackOrderStep('handed_over');
     expect(events('order_accepted')).toHaveLength(1);
     expect(events('order_handed_over')).toHaveLength(1);
+  });
+
+  it('sends GA no user, order or conversation id', () => {
+    const ga = TestBed.inject(GoogleAnalyticsService);
+    const order = { id: 'order-1', conversation_id: 'chat-1', buyer: 'user-1', listing: 'l1', total_amount: 100, currency: 'TWD' };
+    ga.setUserId('user-1');
+    ga.trackPlaceOrder(order);
+    ga.trackOrderStep('accepted');
+    ga.trackPurchase(order);
+    ga.trackCancelOrder('buyer_cancelled');
+    ga.trackSubmitReview();
+    ga.trackSendMessage();
+    ga.setUserId(null);
+    const sent = JSON.stringify(gtag.mock.calls);
+    for (const id of ['user-1', 'order-1', 'chat-1']) expect(sent).not.toContain(id);
+    // An empty transaction_id would make GA count every purchase as the same one.
+    expect(events('purchase')[0]).not.toHaveProperty('transaction_id');
+    expect(events('cancel_order')).toEqual([{ region: 'HK', cancel_reason: 'buyer_cancelled' }]);
   });
 
   it('records book views with how many listings the book has', () => {
@@ -126,6 +147,22 @@ describe('GoogleAnalyticsService', () => {
       environment.gaMeasurementId = configuredId;
       vi.useRealTimers();
       document.head.querySelectorAll('script[src^="/metrics/"]').forEach(el => el.remove());
+    });
+
+    it('reports page addresses without the account, order or conversation they name', async () => {
+      (window as any).dataLayer = [];
+      const referrer = vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://unibooks.app/tw/messages?chat=chat-1');
+      TestBed.inject(GoogleAnalyticsService);
+      const router = TestBed.inject(Router);
+      await router.navigateByUrl('/tw/seller/user-1');
+      await router.navigateByUrl('/tw/account/orders?orderId=order-1');
+      const configs = (window as any).dataLayer.map((a: IArguments) => [...a]).filter((a: unknown[]) => a[0] === 'config').map((a: unknown[]) => a[2]);
+      expect(configs.map((c: any) => c.page_path)).toEqual([undefined, '/tw/seller/redacted', '/tw/account/orders?orderId=redacted']);
+      expect(configs.map((c: any) => c.page_referrer)).toEqual(Array(3).fill('https://unibooks.app/tw/messages?chat=redacted'));
+      expect(JSON.stringify(configs)).not.toMatch(/user-1|order-1|chat-1/);
+      // The first one too: events sent before the first route is up take the address from it.
+      expect(configs[0].page_location).toBe(window.location.origin + '/');
+      referrer.mockRestore();
     });
 
     it('is not loaded again when the tag gateway already added it', async () => {

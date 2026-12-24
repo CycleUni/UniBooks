@@ -751,9 +751,9 @@ export class OrdersComponent implements OnInit {
     ).subscribe({
       next: (updatedOrder) => {
         if (status === 'cancelled') {
-          this.ga.trackCancelOrder(order.id, cancelReason);
+          this.ga.trackCancelOrder(cancelReason);
         } else if (status === 'accepted' || status === 'handed_over') {
-          this.ga.trackOrderStep(order.id, status);
+          this.ga.trackOrderStep(status);
         } else if (status === 'completed') {
           this.ga.trackPurchase({ ...order, ...updatedOrder });
         }
@@ -828,7 +828,7 @@ export class OrdersComponent implements OnInit {
       if (this.currentReviewOrderRef) {
         this.currentReviewOrderRef.has_reviewed = true;
       }
-      this.ga.trackSubmitReview(this.currentReviewOrderRef?.id);
+      this.ga.trackSubmitReview();
       this.toast.success(this.i18n.t('order.reviewSubmitted'));
       this.cdr.markForCheck();
     }
