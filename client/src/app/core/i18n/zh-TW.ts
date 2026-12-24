@@ -480,7 +480,7 @@ export const zhTW: Record<string, string> = {
   'acct.loginEmailLabel': '登入信箱',
   'acct.googleLinkedEmailDesc': '你的帳號與 Google 連結，無法修改登入信箱。',
   'acct.deleteAccountBtn': '刪除帳號',
-  'acct.deleteAccountConfirm': '你確定要永久刪除帳號嗎？此操作無法還原，你的所有資料與刊登紀錄將會被永久刪除。',
+  'acct.deleteAccountConfirm': '刪除後無法還原。你的刊登會下架，帳號資料與學生證驗證紀錄會刪除；與其他人有過的訂單、對話和檢舉紀錄，會去除你的姓名、信箱與頭像後保留。確定要刪除帳號嗎？',
   'acct.errLastSignInMethod': '無法刪除最後一種登入方式。請先設定密碼或連結 Google 帳號。',
   'acct.passkeysTitle': '通行密鑰',
   'acct.passkeysDesc': '通行密鑰可讓你使用指紋、臉部辨識或螢幕鎖定安全登入，無須輸入密碼。',
