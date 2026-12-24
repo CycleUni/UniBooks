@@ -5,6 +5,7 @@ import { auditEvents, type Database } from '../../db';
 /**
  * Audit events (user, kind, meta). Stored as
  * actor_id / action / details (JSON) plus a target for indexed lookups.
+ * The nightly cleanup deletes them after AUDIT_RETENTION_DAYS (jobs/index.ts).
  */
 export interface AuditArgs {
   actorId: string | null;
