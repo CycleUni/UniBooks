@@ -61,8 +61,13 @@
     { "name": "LIMIT_600_PER_MIN", "namespace_id": "1009", "simple": { "limit": 600, "period": 60 } }
   ],
 
-  // The ISBNnet resolver Worker, called in-process instead of over the internet.
-  "services": [{ "binding": "ISBNNET", "service": "isbnnet-resolver" }],
+  // Workers called in-process instead of over the internet: the ISBNnet resolver, and
+  // the raffle site (UniBooks-Event), told when an account is deleted. A deploy needs
+  // UniBooks-Event's MemberData entrypoint to be live already.
+  "services": [
+    { "binding": "ISBNNET", "service": "isbnnet-resolver" },
+    { "binding": "EVENT", "service": "unibooks-event", "entrypoint": "MemberData" }
+  ],
 
   "durable_objects": {
     "bindings": [

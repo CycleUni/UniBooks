@@ -25,6 +25,7 @@ import { localizedName, type Row } from './regionData';
 import { organizationsAdministeredBy } from '../orgs/organizations';
 import { drivesStaffedBy } from '../drives/access';
 import { cancelEmailChangeStatement } from './oneTimeTokens';
+import { eraseRaffleRecords } from './raffles';
 import { revokeAllTokensForUser } from './tokens';
 import { newHexId } from '../../lib/uuid';
 import { nowIso } from '../../lib/time';
@@ -388,6 +389,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
   // had already deleted goes now, messages and images included. The rest
   // stay with the other side until they delete it too.
   await markAllDeletedFor(env, userId);
+  await eraseRaffleRecords(env, userId);
   const now = new Date().toISOString();
   const hex = newHexId();
   const own = await db.select({ photos: listings.photos }).from(listings).where(eq(listings.sellerId, userId));

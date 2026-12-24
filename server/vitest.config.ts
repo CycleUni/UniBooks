@@ -12,8 +12,19 @@ export default defineConfig({
         miniflare: {
           // The ISBNnet resolver is a separate Worker, called over RPC; tests get a
           // stub that knows no ISBN.
-          serviceBindings: { ISBNNET: 'isbnnet-resolver' },
+          serviceBindings: { ISBNNET: 'isbnnet-resolver', EVENT: { name: 'unibooks-event', entrypoint: 'MemberData' } },
           workers: [
+            {
+              // The raffle site, holding no draws.
+              name: 'unibooks-event',
+              modules: true,
+              compatibilityDate: '2026-10-01',
+              script: `import { WorkerEntrypoint } from 'cloudflare:workers';
+                export class MemberData extends WorkerEntrypoint {
+                  async erase() { return 0; }
+                }
+                export default { fetch: () => new Response(null, { status: 404 }) };`,
+            },
             {
               name: 'isbnnet-resolver',
               modules: true,
