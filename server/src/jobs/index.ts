@@ -18,6 +18,7 @@ import {
   organizationMembers,
   bookDrives,
   driveCopies,
+  auditEvents,
 } from '../db';
 import type { EmailMessage, PushMessage } from '../queues/types';
 import { notExpired } from '../lib/requestExpiry';
@@ -728,6 +729,9 @@ export async function purgeLapsedMembers(env: Env): Promise<number> {
   return res.meta.changes ?? 0;
 }
 
+/** How long audit records (who did what, with their IP address and browser) are kept: the privacy policy's 365 days. */
+export const AUDIT_RETENTION_DAYS = 365;
+
 /** Days after a book drive closes that its donors' student numbers and departments are kept. */
 export const DRIVE_DONOR_RETENTION_DAYS = 30;
 
@@ -748,6 +752,13 @@ export async function purgeClosedDriveDonors(env: Env, now = Date.now()): Promis
   return res.meta.changes ?? 0;
 }
 
+/** Delete audit records older than AUDIT_RETENTION_DAYS. */
+export async function purgeOldAuditEvents(env: Env): Promise<number> {
+  const before = new Date(Date.now() - AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const res = await createDb(env.DB).delete(auditEvents).where(lt(auditEvents.createdAt, before)).run();
+  return res.meta.changes ?? 0;
+}
+
 export async function runCleanup(env: Env) {
   const [{ total }] = await createDb(env.DB)
     .select({ total: sql<number>`count(*)` })
@@ -763,6 +774,7 @@ export async function runCleanup(env: Env) {
   const requestsExpired = await purgeExpiredRequests(env);
   const membersLapsed = await purgeLapsedMembers(env);
   const donorsCleared = await purgeClosedDriveDonors(env);
+  const auditPurged = await purgeOldAuditEvents(env);
   // Redelivery only happens within the queue's retry window, so a day is plenty.
   // A day covers a redelivery and the next run of every job that enqueues with a dedupe key (6 h at most).
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -784,6 +796,7 @@ export async function runCleanup(env: Env) {
     expired_requests_purged: requestsExpired,
     lapsed_members_purged: membersLapsed,
     drive_donors_cleared: donorsCleared,
+    audit_events_purged: auditPurged,
     email_sent_purged: sentPurged.meta.changes ?? 0,
     push_sent_purged: pushSentPurged.meta.changes ?? 0,
   };
