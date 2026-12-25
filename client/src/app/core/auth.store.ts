@@ -413,7 +413,7 @@ export class AuthStore {
         // Signed out while this was in the air (e.g. logout with an expired
         // access token: the refresh fires this fetch, then the retried logout
         // lands first). Writing it would bring back the user it belonged to —
-        // in the header, in the admin checks, and as GA's user id.
+        // in the header, in the admin checks, and as Clarity's user id.
         if (generation !== this._sessionGeneration) {
           return;
         }
@@ -427,7 +427,6 @@ export class AuthStore {
         if (readStoredDevice()?.userId === String(profile.id)) {
           void this.pushService().then((push) => push.refreshRegistration(profile.id), () => {});
         }
-        // Identify user in GA4 for User Explorer & cross-device reports
         this.ga.setUserId(profile.id);
         this.ga.setUserProperties({
           school: null,

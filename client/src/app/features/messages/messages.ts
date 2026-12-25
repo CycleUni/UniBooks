@@ -880,7 +880,7 @@ export class Messages implements OnInit, AfterViewChecked, OnDestroy {
   private trySend(msg: any) {
     const sent = this.messageService.sendRoomMessage(msg.body, msg.message_type || 'text', msg.metadata);
     if (sent) {
-      this.ga.trackSendMessage(this.activeChat?.id);
+      this.ga.trackSendMessage();
       // Resolved later by realTimeAcks$ (success) or sendErrors$ (failure).
       this.pendingTempIds.push(msg.id);
     } else {
@@ -1459,7 +1459,7 @@ export class Messages implements OnInit, AfterViewChecked, OnDestroy {
         'common.processing',
       ).subscribe({
         next: (order) => {
-          this.ga.trackOrderStep(orderId, 'accepted');
+          this.ga.trackOrderStep('accepted');
           if (this.activeChat) {
             this.activeChat.order_status = 'accepted';
             this.applyMeetupDetails(this.activeChat, order);
@@ -1535,7 +1535,7 @@ export class Messages implements OnInit, AfterViewChecked, OnDestroy {
     this.getOrFetchOrderId((orderId) => {
       this.orderAction(this.orderService.updateOrderStatus(orderId, 'cancelled', 'seller_declined'), 'common.cancelling').subscribe({
         next: () => {
-          this.ga.trackCancelOrder(orderId, 'seller_declined');
+          this.ga.trackCancelOrder('seller_declined');
           if (this.activeChat) this.activeChat.order_status = 'cancelled';
           this.cdr.markForCheck();
         },
@@ -1552,7 +1552,7 @@ export class Messages implements OnInit, AfterViewChecked, OnDestroy {
     this.getOrFetchOrderId((orderId) => {
       this.orderAction(this.orderService.updateOrderStatus(orderId, 'cancelled', 'buyer_cancelled'), 'common.cancelling').subscribe({
         next: () => {
-          this.ga.trackCancelOrder(orderId, 'buyer_cancelled');
+          this.ga.trackCancelOrder('buyer_cancelled');
           if (this.activeChat) this.activeChat.order_status = 'cancelled';
           this.cdr.markForCheck();
         },
