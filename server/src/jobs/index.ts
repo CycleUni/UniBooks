@@ -26,6 +26,7 @@ import { orderLock } from '../services/orders/lock';
 import { AUTO_COMPLETE_AFTER_MS, lockKeyFor } from '../services/orders/transitions';
 import { deliverNotices } from '../services/orders/notify';
 import { purgeTokenStore } from '../services/accounts/tokens';
+import { retryRaffleErasures } from '../services/accounts/raffles';
 import { purgeOneTimeTokens, purgePendingRegistrations } from '../services/accounts/oneTimeTokens';
 import { runCoverSweep, runCoverCleanup } from '../services/catalog/covers';
 import { deleteUnusedBooks } from '../services/catalog/unused';
@@ -773,6 +774,7 @@ export async function runCleanup(env: Env) {
   const studentIdExpired = await purgeExpiredStudentIdVerifications(env);
   const requestsExpired = await purgeExpiredRequests(env);
   const membersLapsed = await purgeLapsedMembers(env);
+  const rafflesErased = await retryRaffleErasures(env);
   const donorsCleared = await purgeClosedDriveDonors(env);
   const auditPurged = await purgeOldAuditEvents(env);
   // Redelivery only happens within the queue's retry window, so a day is plenty.
@@ -795,6 +797,7 @@ export async function runCleanup(env: Env) {
     student_id_verifications_expired: studentIdExpired,
     expired_requests_purged: requestsExpired,
     lapsed_members_purged: membersLapsed,
+    raffle_records_erased: rafflesErased,
     drive_donors_cleared: donorsCleared,
     audit_events_purged: auditPurged,
     email_sent_purged: sentPurged.meta.changes ?? 0,

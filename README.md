@@ -32,6 +32,7 @@
 | 限流（原子計數） | Durable Objects `RateLimiter` | `RATE_LIMITER` |
 | 信件（Mailjet）、推播（FCM） | Queues `unibooks-email`、`unibooks-push` | `EMAIL_QUEUE`、`PUSH_QUEUE` |
 | 國圖 ISBN 查詢 | 另一個 Worker `isbnnet-resolver`（Service Binding，同機房內呼叫） | `ISBNNET` |
+| 抽獎網站（刪除帳號時清掉抽獎紀錄裡的個人資料） | 另一個 Worker `unibooks-event` 的 `MemberData`（Service Binding，RPC） | `EVENT` |
 | 排程（候補通知、面交提醒、清理） | Cron Triggers | — |
 
 D1 / KV / R2 / Queues 不在設定檔寫死 ID：第一次 `wrangler deploy` 時依名稱自動建立並綁定。
@@ -168,7 +169,7 @@ Wrangler 要先在根目錄找到設定檔才讀得到它，而部署前套用 D
 
 Root directory 留空（repo 根目錄）時，Wrangler 找不到 `server/wrangler.jsonc`，會改把專案當成純靜態網站，
 並報錯 `Could not detect a directory containing static files`。密鑰仍照上面的 `wrangler secret put` 設定一次；
-Service Binding 指向的 Worker `isbnnet-resolver` 必須已部署在同一個帳號，否則部署會失敗。
+Service Binding 指向的 Worker `isbnnet-resolver` 和 `unibooks-event`（要有 `MemberData` 這個 entrypoint）必須已部署在同一個帳號，否則部署會失敗。
 
 ### 超級使用者
 

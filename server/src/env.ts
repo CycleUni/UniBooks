@@ -34,6 +34,8 @@ export interface Env {
   LIMIT_600_PER_MIN?: RateLimit;
   /** The ISBNnet resolver Worker (service binding, called over RPC); falls back to ISBNNET_RESOLVER_URL. */
   ISBNNET?: Fetcher & { lookup(isbn: string): Promise<IsbnnetLookup> };
+  /** The raffle site (UniBooks-Event src/worker.ts MemberData, over RPC): takes a deleted account out of its draw records. */
+  EVENT?: Fetcher & { erase(userId: string): Promise<number> };
   CHAT_ROOM: DurableObjectNamespace;
   USER_HUB: DurableObjectNamespace;
   ORDER_LOCK: DurableObjectNamespace;
