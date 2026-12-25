@@ -2,7 +2,9 @@ import type { Context } from 'hono';
 import { and, asc, eq, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { AppEnv, Env } from '../../env';
 import {
+  courseWants,
   createDb,
+  driveClaims,
   listings,
   oneTimeTokens,
   passkeys,
@@ -394,22 +396,26 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
   const hex = newHexId();
   const own = await db.select({ photos: listings.photos }).from(listings).where(eq(listings.sellerId, userId));
 
-  // Cancel any pending student ID verification and delete its private image
-  const pendingStudentVerifs = await db
+  // Their student ID requests go, decided ones too, photos first. One whose photo
+  // cannot be deleted now keeps only its key, for the nightly cleanup to try again.
+  const studentIds = await db
     .select({ id: studentIdVerifications.id, imageKey: studentIdVerifications.imageKey })
     .from(studentIdVerifications)
-    .where(and(eq(studentIdVerifications.userId, userId), eq(studentIdVerifications.status, 'pending')));
-  for (const pv of pendingStudentVerifs) {
-    if (pv.imageKey) {
-      await env.R2_PRIVATE.delete(pv.imageKey).catch((e) =>
-        console.error(`[deleteAccount] failed to delete private image ${pv.imageKey}`, e),
-      );
+    .where(eq(studentIdVerifications.userId, userId));
+  let photoLeft = false;
+  for (const { id, imageKey } of studentIds) {
+    try {
+      if (imageKey) await env.R2_PRIVATE.delete(imageKey);
+      await db.delete(studentIdVerifications).where(eq(studentIdVerifications.id, id));
+    } catch (e) {
+      console.error(`[deleteAccount] failed to delete private image ${imageKey}`, e);
+      photoLeft = true;
+      await db
+        .update(studentIdVerifications)
+        .set({ status: 'cancelled', studentNumber: '', updatedAt: now })
+        .where(eq(studentIdVerifications.id, id));
     }
   }
-  await db
-    .update(studentIdVerifications)
-    .set({ status: 'cancelled', imageKey: null, updatedAt: now })
-    .where(and(eq(studentIdVerifications.userId, userId), eq(studentIdVerifications.status, 'pending')));
   // A kept, anonymized account no longer runs any organization.
   await db.delete(organizationAdmins).where(eq(organizationAdmins.userId, userId));
 
@@ -423,7 +429,7 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
   )
     .bind(userId)
     .first();
-  if (!retained) {
+  if (!retained && !photoLeft) {
     // Nothing else refers to the account, so its listings (only referenced by the records above) go with it.
     await db.batch([
       db.delete(listings).where(eq(listings.sellerId, userId)),
@@ -433,7 +439,6 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
       db.delete(pushDevices).where(eq(pushDevices.userId, userId)),
       db.delete(passkeys).where(eq(passkeys.userId, userId)),
       db.delete(schoolRequests).where(eq(schoolRequests.userId, userId)),
-      db.delete(studentIdVerifications).where(eq(studentIdVerifications.userId, userId)),
       db.delete(oneTimeTokens).where(eq(oneTimeTokens.userId, userId)),
       db.delete(refreshTokens).where(eq(refreshTokens.userId, userId)),
       db.delete(staffManagedRegions).where(eq(staffManagedRegions.userId, userId)),
@@ -453,6 +458,9 @@ export async function deleteAccount(env: Env, userId: string): Promise<void> {
     // point at them) but lose what was personal: the private note and photos.
     db.update(listings).set({ status: 'removed', privateNote: '', photos: '[]', updatedAt: now }).where(eq(listings.sellerId, userId)),
     db.delete(subscriptions).where(eq(subscriptions.userId, userId)),
+    db.delete(courseWants).where(eq(courseWants.userId, userId)),
+    // Student number, department and year included.
+    db.delete(driveClaims).where(eq(driveClaims.userId, userId)),
     // Ours.
     db.delete(regionVerifications).where(eq(regionVerifications.userId, userId)),
     db.delete(userSchools).where(eq(userSchools.userId, userId)),

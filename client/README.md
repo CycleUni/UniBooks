@@ -148,18 +148,21 @@ CSP 的 `connect-src` 由 `scripts/set-env.js` 放行該 DSN 的 ingest 主機�
 | `view_book` | 開啟書本頁 | `item_id`、`listing_count`（0 代表無人上架） |
 | `request_book` | 登記求書 | `item_id`、`source`（`book` / `search`） |
 | `contact_seller` | 聯絡賣家 | `item_id` |
-| `send_message` | 送出訊息 | `conversation_id` |
+| `send_message` | 送出訊息 | — |
 | `begin_checkout` | 進入結帳頁 | `items[]`、`value`、`currency` |
-| `place_order` | 送出訂單（尚未成交） | `order_id`、`value`、`currency` |
-| `order_accepted`／`order_handed_over` | 賣家同意／完成面交 | `order_id` |
-| `purchase` | **買家確認收到**（才算成交） | `transaction_id`、`value`、`currency` |
-| `cancel_order` | 取消訂單 | `order_id`、`cancel_reason` |
+| `place_order` | 送出訂單（尚未成交） | `items[]`、`value`、`currency` |
+| `order_accepted`／`order_handed_over` | 賣家同意／完成面交 | — |
+| `purchase` | **買家確認收到**（才算成交） | `items[]`、`value`、`currency` |
+| `cancel_order` | 取消訂單 | `cancel_reason` |
 | `publish_listing` | 上架商品 | `item_category`、`item_condition`、`price` |
 | `sign_up`／`login`／`sign_up_verified`／`verify_edu_request` | 註冊、登入、完成學校驗證 | — |
 | `submit_review`、`report_listing`、`isbn_lookup`、`upload_listing_photo`、`click_buy_now`、`checkout_to_chat`、`scroll`（商品頁捲動深度） | 其他互動 | — |
 
-兩個容易誤解的地方：
+三個容易誤解的地方：
 
+- **不傳使用者、訂單或對話的編號**：隱私權聲明說 GA 的統計不與帳號資料串接。事件參數不帶這些編號，
+  網址裡的（`?chat=`、`?orderId=`、`/seller/<編號>`、後台的使用者與訂單頁）由
+  `core/sensitive-url.ts` 的 `redactForAnalytics` 換成 `redacted`。新增事件或網址時要照做。
 - **`purchase` 只在買家確認收到時送出**，送出訂單是 `place_order`。GA 的營收因此
   和後台的「成交金額」算同一件事，不會把待處理或後來取消的訂單算進去。
 - **金額一律換算成該筆訂單幣別的「元」**（台幣無小數、港幣兩位小數），API 傳的是

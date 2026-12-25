@@ -485,7 +485,7 @@ export const en: Record<string, string> = {
   'acct.loginEmailLabel': 'Login Email',
   'acct.googleLinkedEmailDesc': 'Your account is linked to Google. The login email cannot be changed.',
   'acct.deleteAccountBtn': 'Delete Account',
-  'acct.deleteAccountConfirm': 'Are you absolutely sure you want to delete your account? This action cannot be undone and all your data will be permanently lost.',
+  'acct.deleteAccountConfirm': 'Delete your account? This cannot be undone. Your listings come down, and your account details and student ID records are deleted. Orders, chats and reports shared with other people are kept without your name, email or photo.',
 
   'acct.errLastSignInMethod':
     'Cannot remove your last sign-in method. Set a password or link Google first.',
